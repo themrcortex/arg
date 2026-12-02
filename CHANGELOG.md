@@ -5,6 +5,7 @@
 ### Development
 - Add a one-click server optimization flow with a combined cleanup report, Cargo build-cache estimates, and update-safe ARG build-cache cleanup.
 - Keep Docker volumes and running containers out of full cleanup; retain configurable old-log cleanup and inactive S3 cache protections.
+- Treat an installation without a local source checkout as having no Cargo cache to clean.
 - Begin the next development line after stable v0.7.9.
 
 ## v0.7.9 — 2026-12-02

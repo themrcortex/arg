@@ -1026,11 +1026,19 @@ fn prune_arg_build_cache(request: &Value) -> Value {
     }
     let source = std::path::Path::new("/opt/arg/source");
     let target = source.join("target");
-    if !std::fs::symlink_metadata(source).is_ok_and(|metadata| metadata.file_type().is_dir()) {
-        return json!({"ok":false,"error":"مسیر سورس ARG در دسترس نیست؛ Cache پاک نشد."});
+    match std::fs::symlink_metadata(source) {
+        Ok(metadata) if metadata.file_type().is_dir() => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return json!({"ok":true,"stdout":"سورس build محلی ARG نصب نیست؛ Cache ساختی برای پاک‌سازی وجود نداشت."});
+        }
+        _ => return json!({"ok":false,"error":"مسیر سورس ARG پوشهٔ واقعی نیست؛ Cache پاک نشد."}),
     }
-    let Ok(metadata) = std::fs::symlink_metadata(&target) else {
-        return json!({"ok":true,"stdout":"Cache ساخت ARG وجود نداشت؛ تغییری لازم نبود."});
+    let metadata = match std::fs::symlink_metadata(&target) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return json!({"ok":true,"stdout":"Cache ساخت ARG وجود نداشت؛ تغییری لازم نبود."});
+        }
+        Err(error) => return json!({"ok":false,"error":format!("اندازه‌گیری Cache ساخت ARG ناموفق بود: {error}")}),
     };
     if !metadata.file_type().is_dir() {
         return json!({"ok":false,"error":"مسیر Cache ساخت ARG پوشهٔ واقعی نیست؛ برای ایمنی پاک نشد."});
