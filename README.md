@@ -75,7 +75,7 @@ After installation, the installer prints the panel address and a one-time setup 
 ssh -N -L 8282:127.0.0.1:8282 <SSH_USER>@<SERVER_IP>
 ```
 
-Then open `http://127.0.0.1:8282` on your computer. Replace `8282` with the configured panel port if it has changed. For direct public access, configure HTTPS and allow the panel port in both the VPS firewall and the hosting provider's firewall.
+Then open `http://127.0.0.1:8282` on your computer. ARG uses HTTP port `8282` and HTTPS port `8443`; website ports `80` and `443` remain available to a reverse proxy. For direct public access, configure HTTPS and allow TCP `8443` in both the VPS firewall and the hosting provider's firewall.
 
 ## Command-line management
 

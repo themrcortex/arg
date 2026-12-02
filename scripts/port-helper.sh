@@ -13,7 +13,11 @@ fi
 [[ "$mode" == http || "$mode" == https ]] || exit 2
 [[ "$port" =~ ^[0-9]{4,5}$ ]] || exit 2
 port=$((10#$port))
-(( port >= 1024 && port <= 65535 )) || exit 2
+if [[ "$mode" == http ]]; then
+  [[ "$port" == 8282 ]] || exit 2
+else
+  [[ "$port" == 8443 ]] || exit 2
+fi
 [[ -f /etc/arg/arg.env ]] || exit 3
 http_bind="$(sed -n 's/^ARG_BIND=//p' /etc/arg/arg.env | tail -1)"
 tls_bind="$(sed -n 's/^ARG_TLS_BIND=//p' /etc/arg/arg.env | tail -1)"

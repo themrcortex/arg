@@ -22,12 +22,13 @@ local_version="$(sed -n '0,/^version = /s/^version = "\([^"]*\)"/\1/p' Cargo.tom
 frontend_version="$(node -p "require('./frontend/package.json').version")"
 lock_version="$(node -p "require('./frontend/package-lock.json').version")"
 lock_root_version="$(node -p "require('./frontend/package-lock.json').packages[''].version")"
+docs_site_version="$(sed -n "s/^export const ARG_VERSION = '\([^']*\)'$/\1/p" docs-site/src/version.ts)"
 
-python3 - "$main_version" "$dev_version" "$local_version" "$frontend_version" "$lock_version" "$lock_root_version" "$(git branch --show-current)" <<'PY'
+python3 - "$main_version" "$dev_version" "$local_version" "$frontend_version" "$lock_version" "$lock_root_version" "$docs_site_version" "$(git branch --show-current)" <<'PY'
 import re
 import sys
 
-main, development, local, frontend, lock, lock_root, branch = sys.argv[1:]
+main, development, local, frontend, lock, lock_root, docs_site, branch = sys.argv[1:]
 stable = re.compile(r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$")
 dev = re.compile(r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)-dev\.(0|[1-9]\d*)$")
 main_match = stable.fullmatch(main)
@@ -41,8 +42,8 @@ dev_tuple = tuple(map(int, dev_match.groups()[:3]))
 expected = (*main_tuple[:2], main_tuple[2] + 1)
 if dev_tuple != expected:
     raise SystemExit(f"development must be based on the next patch after main ({expected[0]}.{expected[1]}.{expected[2]}-dev.N); got {development}")
-if not (local == frontend == lock == lock_root):
-    raise SystemExit(f"Rust/frontend versions differ: Cargo={local}, package={frontend}, locks={lock}/{lock_root}")
+if not (local == frontend == lock == lock_root == docs_site):
+    raise SystemExit(f"Project versions differ: Cargo={local}, package={frontend}, locks={lock}/{lock_root}, docs-site={docs_site}")
 if branch == "main" and local != main:
     raise SystemExit(f"Local main version {local} does not match origin/main {main}")
 if branch == "development" and local != development:

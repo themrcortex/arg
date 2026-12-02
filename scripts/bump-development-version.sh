@@ -57,6 +57,14 @@ for filename in ("Cargo.toml", "frontend/package.json", "frontend/package-lock.j
         data["packages"][""]["version"] = version
     path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n")
 
+docs_version = Path("docs-site/src/version.ts")
+docs_text = docs_version.read_text()
+updated, count = re.subn(r"(?m)^export const ARG_VERSION = '" + re.escape(current) + r"'\s*$",
+                         "export const ARG_VERSION = '" + version + "'", docs_text, count=1)
+if count != 1:
+    raise SystemExit(f"{docs_version} does not match the current version {current}")
+docs_version.write_text(updated)
+
 from datetime import datetime, timezone
 changelog = Path("CHANGELOG.md")
 content = changelog.read_text()

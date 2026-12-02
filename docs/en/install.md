@@ -31,6 +31,8 @@ The installer installs OS dependencies, prepares stable Rust, fetches the select
 
 The installer detects the panel port and attempts to discover the public IPv4 address, then prints an access summary. Public IP detection can fail because of egress restrictions or unavailable IP lookup services; that alone does not mean the panel's local listener is broken.
 
+ARG uses HTTP `8282` and HTTPS `8443`; it does not bind website ports `80` or `443`. The installer checks active listeners and Docker-published TCP ports, including stopped containers, before using `8443`. If it is busy, HTTPS activation stops without taking over another service's port. Before issuing a certificate, the installer reuses an unexpired local Certbot certificate that matches the selected domain or IP. Otherwise, it uses a unique ARG lineage name so an existing certificate is not replaced. A custom certificate can also be selected from the panel's supported system certificate directories.
+
 ### SSL is optional
 
 Enter `skip` at the HTTPS address prompt to continue without a certificate. ARG installation does not depend on certificate issuance. If Let's Encrypt and the optional ZeroSSL fallback fail, installation continues over HTTP and TLS can be configured later. HTTP does not encrypt passwords or session cookies; until valid TLS is active, access the panel only through an SSH tunnel or trusted private network.

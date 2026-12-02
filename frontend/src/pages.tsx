@@ -2078,7 +2078,6 @@ export function SettingsPage({ Heading, notify, user, update, openUpdateDialog, 
   const [tlsCertificate, setTlsCertificate] = useState('')
   const [tlsPrivateKey, setTlsPrivateKey] = useState('')
   const [tlsServerName, setTlsServerName] = useState(location.hostname)
-  const [tlsPort, setTlsPort] = useState('443')
   const [tlsBusy, setTlsBusy] = useState(false)
   const [tlsPortBusy, setTlsPortBusy] = useState(false)
   const isAdmin = user.role === 'admin'
@@ -2089,7 +2088,6 @@ export function SettingsPage({ Heading, notify, user, update, openUpdateDialog, 
     setTlsCertificate(result.certificate_path || result.default_certificate_path)
     setTlsPrivateKey(result.private_key_path || result.default_private_key_path)
     setTlsServerName(result.server_name || location.hostname)
-    setTlsPort(String(result.port || 443))
     const pagePort = Number(location.port || (location.protocol === 'https:' ? 443 : 80))
     if (result.port_change_pending && result.pending_port === result.port && pagePort === result.pending_port) {
       try {
@@ -2168,7 +2166,7 @@ export function SettingsPage({ Heading, notify, user, update, openUpdateDialog, 
     event.preventDefault()
     setTlsBusy(true)
     try {
-      const result = await api<{scheduled: boolean; port: number; auto_renewal?: boolean; renewal_warning?: string | null}>('settings/tls', { method: 'PUT', body: JSON.stringify({ certificate_path: tlsCertificate.trim(), private_key_path: tlsPrivateKey.trim(), server_name: tlsServerName.trim(), port: Number(tlsPort) }) })
+      const result = await api<{scheduled: boolean; port: number; auto_renewal?: boolean; renewal_warning?: string | null}>('settings/tls', { method: 'PUT', body: JSON.stringify({ certificate_path: tlsCertificate.trim(), private_key_path: tlsPrivateKey.trim(), server_name: tlsServerName.trim(), port: tls?.enabled ? tls.port : 8443 }) })
       notify(result.renewal_warning ? `HTTPS ذخیره شد، اما تمدید خودکار آماده نشد: ${result.renewal_warning}` : result.auto_renewal ? 'HTTPS ذخیره شد؛ تمدید خودکار Certbot برای گواهی پنل فعال است.' : 'HTTPS ذخیره شد؛ این گواهی دستی است و تمدید خودکار Certbot ندارد.')
       window.setTimeout(() => {
         const portPart = result.port === 443 ? '' : `:${result.port}`
@@ -2179,13 +2177,13 @@ export function SettingsPage({ Heading, notify, user, update, openUpdateDialog, 
     finally { setTlsBusy(false) }
   }
   async function changeTlsPort() {
-    if (!tls?.enabled) return
+    if (!tls?.enabled || tls.port === 8443) return
     setTlsPortBusy(true)
     try {
-      const result = await api<{scheduled: boolean; port: number}>('settings/tls/port', { method: 'PUT', body: JSON.stringify({ port: Number(tlsPort) }) })
+      const result = await api<{scheduled: boolean; port: number}>('settings/tls/port', { method: 'PUT', body: JSON.stringify({ port: 8443 }) })
       notify('درخواست ثبت شد؛ در حال انتظار برای راه‌اندازی و بررسی دسترسی HTTPS…')
       const host = tls.server_name || tlsServerName || location.hostname
-      const portPart = result.port === 443 ? '' : `:${result.port}`
+      const portPart = `:${result.port}`
       const healthUrl = `https://${panelUrlHost(host)}${portPart}/api/state`
       let reachable = false
       for (let attempt = 0; attempt < 45; attempt += 1) {
@@ -2222,7 +2220,7 @@ export function SettingsPage({ Heading, notify, user, update, openUpdateDialog, 
         return
       }
       setTls((current) => current ? { ...current, port: result.port } : current)
-      notify('HTTPS روی پورت جدید فعال شد.')
+      notify('HTTPS روی پورت ثابت ARG یعنی 8443 فعال شد.')
       window.setTimeout(() => {
         window.location.assign(`https://${panelUrlHost(host)}${portPart}/${location.hash}`)
       }, 800)
@@ -2261,27 +2259,27 @@ export function SettingsPage({ Heading, notify, user, update, openUpdateDialog, 
       <SectionCard title="دسترسی به پنل" description="نشانی جاری و مدیریت درگاه‌های HTTP و HTTPS">
         <div className="rounded-xl border border-white/10 bg-white/[.03] p-4"><div className="mb-2 text-xs text-muted-foreground">آدرس فعلی</div><div className="break-all font-mono text-sm text-white" dir="ltr">{location.origin}</div></div>
         <Button variant="outline" className="mt-3" onClick={() => void navigator.clipboard.writeText(location.origin).then(() => notify('آدرس پنل کپی شد.')).catch(() => notify('کپی آدرس ناموفق بود.'))}>کپی آدرس</Button>
-        {isAdmin && <form onSubmit={changePort} className="mt-6 space-y-3 border-t border-white/10 pt-5"><Label htmlFor="panel-port">پورت HTTP پنل</Label><div className="flex gap-2"><Input id="panel-port" type="number" min={1024} max={65535} required dir="ltr" lang="en" value={port} onChange={(event) => setPort(event.target.value)} disabled={busy || tlsPortBusy}/><Button type="submit" disabled={busy || tlsPortBusy}>تغییر پورت</Button></div><p className="text-xs leading-6 text-muted-foreground">پورت HTTPS مستقل است. پس از تغییر، سرویس دوباره راه‌اندازی می‌شود و دسترسی تازه بررسی می‌شود.</p></form>}
+        {isAdmin && <form onSubmit={changePort} className="mt-6 space-y-3 border-t border-white/10 pt-5"><Label htmlFor="panel-port">پورت HTTP پنل</Label><div className="flex gap-2"><Input id="panel-port" type="number" min={8282} max={8282} required dir="ltr" lang="en" value={port} onChange={(event) => setPort(event.target.value)} disabled={busy || tlsPortBusy}/><Button type="submit" disabled={busy || tlsPortBusy || Number(port) === 8282}>انتقال به 8282</Button></div><p className="text-xs leading-6 text-muted-foreground">ARG روی پورت ثابت 8282 کار می‌کند. برای نصب قدیمی، مقدار 8282 را ثبت کن تا Listener و Firewall هماهنگ شوند. HTTPS روی 8443 است.</p></form>}
         {scheduledPort && <Alert className="mt-4"><AlertDescription>{tls?.enabled || location.protocol === 'https:'
           ? <>درگاه داخلی HTTP روی <code dir="ltr" className="font-mono">{scheduledPort}</code> زمان‌بندی شد؛ پنل را از نشانی امن فعلی باز کن: <a className="font-mono text-primary underline" dir="ltr" href={location.origin}>{location.origin}</a></>
           : <>نشانی HTTP جدید: <a className="font-mono text-primary underline" dir="ltr" href={`http://${location.hostname}:${scheduledPort}`}>http://{location.hostname}:{scheduledPort}</a></>}</AlertDescription></Alert>}
       </SectionCard>
       </TabsContent>
       <TabsContent value="tls" className="space-y-5">
-      <SectionCard title="گواهی‌های SSL پنل" description="گواهی و کلید خصوصی را از فایل‌های سرور تنظیم کن؛ ARG پیش از فعال‌سازی، انقضا و تطبیق کلید را بررسی می‌کند." right={<Badge variant={tls?.enabled ? 'success' : 'warning'}>{tls?.enabled ? 'HTTPS فعال' : 'HTTP ناامن'}</Badge>}>
+      <SectionCard title="گواهی‌های SSL پنل" description="گواهی موجود را معرفی کن یا مسیر گواهی و کلید را وارد کن؛ ARG اعتبار، دامنه/IP و تطبیق کلید را پیش از اعمال بررسی می‌کند." right={<Badge variant={tls?.enabled ? 'success' : 'warning'}>{tls?.enabled ? 'HTTPS فعال' : 'HTTP ناامن'}</Badge>}>
       {tls ? <form onSubmit={saveTls} className="space-y-4">
         <Alert className={tls.enabled ? 'border-emerald-400/20 bg-emerald-400/[.04]' : 'border-amber-400/25 bg-amber-400/[.05]'}><ShieldCheck size={16}/><AlertDescription>{tls.enabled ? <>گواهی از مسیرهای ثبت‌شده خوانده می‌شود. HTTPS روی پورت {formatNumber(tls.port)} فعال است. <span className="block mt-1">{tls.auto_renewal ? 'تمدید خودکار Certbot برای گواهی پنل تنظیم شده است؛ هنگام تمدید ARG گواهی را کپی و سرویس را راه‌اندازی می‌کند.' : 'تمدید خودکار برای این گواهی شناسایی نشد. برای فعال‌شدن آن، مسیر fullchain.pem و privkey.pem یک lineage از /etc/letsencrypt/live را انتخاب کن.'}</span></> : 'گواهی برای TLS فعال نیست. تا زمان فعال‌سازی HTTPS، ورود و نشست‌ها روی HTTP در معرض شنود شبکه هستند.'}</AlertDescription></Alert>
         <div className="grid gap-4 md:grid-cols-2">
           <label className="space-y-2 text-sm"><span className="block font-medium text-white">دامنه یا IP پنل</span><Input dir="ltr" lang="en" autoComplete="off" spellCheck={false} value={tlsServerName} onChange={(event) => setTlsServerName(event.target.value)} placeholder="panel.example.com" disabled={!isAdmin || tlsBusy || tlsPortBusy || busy}/><span className="block text-xs text-muted-foreground">باید در SAN گواهی باشد؛ پیش از راه‌اندازی کنترل می‌شود.</span></label>
-          <label className="space-y-2 text-sm"><span className="block font-medium text-white">مسیر گواهی عمومی (fullchain.pem)</span><Input dir="ltr" lang="en" autoComplete="off" spellCheck={false} value={tlsCertificate} onChange={(event) => setTlsCertificate(event.target.value)} placeholder="/etc/arg/tls/fullchain.pem" disabled={!isAdmin || tlsBusy || tlsPortBusy || busy}/><span className="block text-xs text-muted-foreground">گواهی و زنجیرهٔ میانی؛ فایل PEM عمومی است.</span></label>
-          <label className="space-y-2 text-sm"><span className="block font-medium text-white">مسیر کلید خصوصی (privkey.pem)</span><Input dir="ltr" lang="en" autoComplete="off" spellCheck={false} value={tlsPrivateKey} onChange={(event) => setTlsPrivateKey(event.target.value)} placeholder="/etc/arg/tls/privkey.pem" disabled={!isAdmin || tlsBusy || tlsPortBusy || busy}/><span className="block text-xs text-muted-foreground">محتوای کلید هرگز به مرورگر فرستاده یا در پنل نمایش داده نمی‌شود.</span></label>
-          <label className="space-y-2 text-sm"><span className="block font-medium text-white">پورت HTTPS</span><Input type="number" min={1024} max={65535} dir="ltr" lang="en" value={tlsPort} onChange={(event) => setTlsPort(event.target.value)} disabled={!isAdmin || tlsBusy || tlsPortBusy || busy}/><span className="block text-xs text-muted-foreground">پورت 443 پیش‌فرض است؛ اگر Nginx یا سرویس دیگری آن را گرفته، یک پورت آزاد مثل 8443 انتخاب کن.</span></label>
+          <label className="space-y-2 text-sm"><span className="block font-medium text-white">مسیر گواهی و زنجیره (PEM/CRT)</span><Input dir="ltr" lang="en" autoComplete="off" spellCheck={false} value={tlsCertificate} onChange={(event) => setTlsCertificate(event.target.value)} placeholder="/etc/letsencrypt/live/example/fullchain.pem" disabled={!isAdmin || tlsBusy || tlsPortBusy || busy}/><span className="block text-xs text-muted-foreground">مسیر فایل گواهی عمومی؛ مقدار فایل به مرورگر فرستاده نمی‌شود.</span></label>
+          <label className="space-y-2 text-sm"><span className="block font-medium text-white">مسیر کلید خصوصی (PEM/KEY)</span><Input dir="ltr" lang="en" autoComplete="off" spellCheck={false} value={tlsPrivateKey} onChange={(event) => setTlsPrivateKey(event.target.value)} placeholder="/etc/letsencrypt/live/example/privkey.pem" disabled={!isAdmin || tlsBusy || tlsPortBusy || busy}/><span className="block text-xs text-muted-foreground">محتوای کلید هرگز به مرورگر فرستاده یا نمایش داده نمی‌شود.</span></label>
+          <label className="space-y-2 text-sm"><span className="block font-medium text-white">پورت HTTPS پنل</span><Input type="number" value={tls.enabled ? tls.port : 8443} readOnly dir="ltr" lang="en"/><span className="block text-xs text-muted-foreground">پورت HTTPS پنل ثابت است: 8443. پورت‌های عمومی 80 و 443 برای وب‌سایت‌ها و پراکسی معکوس آزاد می‌مانند.</span></label>
         </div>
-        {isAdmin && tls.enabled && <div className="flex flex-wrap items-center gap-3 border-t border-border pt-4"><Button type="button" variant="outline" disabled={busy || tlsBusy || tlsPortBusy || !tls.server_name || !/^\d+$/.test(tlsPort) || Number(tlsPort) === tls.port} onClick={() => void changeTlsPort()}>{tlsPortBusy ? 'در حال بررسی و جابه‌جایی…' : 'تغییر امن پورت HTTPS'}</Button><span className="text-xs leading-6 text-muted-foreground">{tls.server_name ? 'گواهی فعلی حفظ می‌شود؛ پیش از اجرا TCP port تازه را در Firewall ارائه‌دهنده باز کن. ARG پورت را محلی بررسی می‌کند؛ اگر مرورگر در ۹۰ ثانیه به نشانی تازه وصل نشود، پورت قبلی خودکار برمی‌گردد.' : 'برای ثبت نام دامنهٔ گواهی، یک‌بار تنظیمات گواهی را ذخیره کن؛ بعد از آن تغییر پورت مستقل انجام می‌شود.'}</span></div>}
-        <div className="rounded-xl border border-border bg-background/45 p-3 text-xs leading-6 text-muted-foreground">صدور خودکار ابتدا از Let’s Encrypt انجام می‌شود و در صورت شکست، ZeroSSL به‌عنوان منبع دوم پیشنهاد می‌شود؛ ZeroSSL برای دامنه به EAB نیاز دارد و گواهی IP خام صادر نمی‌کند. با انتخاب مسیرهای داخل /etc/letsencrypt/live، ARG زمان‌بندی Certbot و hook تمدید پنل را تنظیم می‌کند؛ گواهی دستی که فقط در /etc/arg/tls قرار دارد خودش تمدید نمی‌شود. اگر هیچ‌کدام از سرویس‌ها در دسترس نبودند، گواهی را از منبع دیگری بگیر و با SSH/SFTP به مسیرهای زیر منتقل کن؛ از انتقال کلید خصوصی در اتصال HTTP خودداری کن. پس از ذخیره، ARG تطبیق certificate، private key و دامنه/IP را کنترل می‌کند و سرویس را دوباره راه می‌اندازد.
+        {isAdmin && tls.enabled && tls.port !== 8443 && <div className="flex flex-wrap items-center gap-3 border-t border-border pt-4"><Button type="button" variant="outline" disabled={busy || tlsBusy || tlsPortBusy || !tls.server_name} onClick={() => void changeTlsPort()}>{tlsPortBusy ? 'در حال بررسی و جابه‌جایی…' : 'انتقال امن HTTPS به پورت 8443'}</Button><span className="text-xs leading-6 text-muted-foreground">گواهی فعلی حفظ می‌شود. ابتدا TCP/8443 را در Firewall ارائه‌دهنده باز کن؛ اگر مرورگر به مقصد تازه وصل نشود، ARG پورت قبلی را خودکار برمی‌گرداند.</span></div>}
+        <div className="rounded-xl border border-border bg-background/45 p-3 text-xs leading-6 text-muted-foreground">ARG ابتدا Certbot را برای یافتن گواهی منطبق و معتبر موجود بررسی می‌کند؛ اگر پیدا شود همان lineage را بدون ویرایش فایل‌های منبع استفاده می‌کند. در غیر این صورت صدور خودکار با نام اختصاصی ARG انجام می‌شود تا گواهی هم‌نام سرویس دیگری جایگزین نشود. برای گواهی دستی، مسیر fullchain/certificate و کلید را وارد کن. مسیرهای مجاز شامل /etc/arg/tls، /etc/letsencrypt/live، /etc/ssl، /etc/nginx/ssl، /etc/caddy/certs و گواهی‌های PEM/CRT/KEY در data volume استاندارد Caddy هستند. فایل‌های اصلی دست‌نخورده می‌مانند و نسخهٔ امن در /etc/arg/tls ذخیره می‌شود. تمدید خودکار فقط برای Certbot lineage قابل تنظیم است؛ گواهی‌های دستی و Caddy-managed را صادرکنندهٔ اصلی تمدید می‌کند، اما پس از تغییر فایل‌های منبع باید مسیرها را دوباره در ARG ذخیره کنی تا نسخهٔ پنل به‌روز شود. کلید خصوصی از مرورگر یا لاگ‌ها خوانده و نمایش داده نمی‌شود.
           <div className="mt-2 grid gap-1 font-mono text-[11px] text-foreground" dir="ltr"><span>{tls.default_certificate_path}</span><span>{tls.default_private_key_path}</span></div>
         </div>
-        {isAdmin && <Button type="submit" disabled={tlsBusy || tlsPortBusy || busy || !tlsCertificate.trim() || !tlsPrivateKey.trim() || !tlsServerName.trim() || !/^\d+$/.test(tlsPort)}><ShieldCheck size={15}/>{tlsBusy ? 'در حال بررسی و ذخیره…' : tls.enabled ? 'اعمال گواهی و راه‌اندازی مجدد' : 'فعال‌سازی HTTPS'}</Button>}
+        {isAdmin && <Button type="submit" disabled={tlsBusy || tlsPortBusy || busy || !tlsCertificate.trim() || !tlsPrivateKey.trim() || !tlsServerName.trim()}><ShieldCheck size={15}/>{tlsBusy ? 'در حال بررسی و ذخیره…' : tls.enabled ? 'اعمال گواهی و راه‌اندازی مجدد' : 'فعال‌سازی HTTPS'}</Button>}
       </form> : <Skeleton className="h-48"/>}
     </SectionCard>
       </TabsContent>

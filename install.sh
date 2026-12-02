@@ -42,7 +42,7 @@ readonly TLS_DIR="/etc/arg/tls"
 readonly TLS_CERT="$TLS_DIR/fullchain.pem"
 readonly TLS_KEY="$TLS_DIR/privkey.pem"
 readonly CERT_DEPLOY_HOOK="/etc/letsencrypt/renewal-hooks/deploy/arg"
-readonly CERT_NAME="arg"
+CERT_NAME="arg"
 readonly CERTBOT_TIMER_SERVICE="/etc/systemd/system/arg-certbot-renew.service"
 readonly CERTBOT_TIMER_UNIT="/etc/systemd/system/arg-certbot-renew.timer"
 readonly DATA_DIR="/var/lib/arg"
@@ -731,7 +731,8 @@ migrate_legacy_install() {
   (( legacy_found )) || return 0
 
   say "Migrating the previous installation to ARG"
-  systemctl disable --now donatello-certbot-renew.timer 2>/dev/null || true
+  # A legacy Certbot timer may be the only renewal schedule for other sites.
+  # Keep it active while migrating the application and its deploy hook.
   systemctl stop "$LEGACY_SERVICE_NAME" "$LEGACY_SERVICE_NAME-privileged" 2>/dev/null || true
   systemctl disable "$LEGACY_SERVICE_NAME" "$LEGACY_SERVICE_NAME-privileged" 2>/dev/null || true
 
@@ -790,7 +791,6 @@ migrate_legacy_install() {
       -e 's/donatello\.service/arg.service/g' "$CERT_DEPLOY_HOOK"
   fi
   rm -f "$OLD_SERVICE_FILE" "$OLD_PRIVILEGED_SERVICE_FILE" \
-    "$OLD_CERTBOT_TIMER_SERVICE" "$OLD_CERTBOT_TIMER_UNIT" \
     /etc/sudoers.d/donatello-ufw-status
   systemctl daemon-reload
   chmod 0640 "$ENV_FILE" 2>/dev/null || true
@@ -1015,7 +1015,18 @@ ensure_ip_certbot() {
 ensure_certbot_renewal() {
   # Use the exact Certbot binary that issued the certificate. This matters for
   # IP certificates when the distro package is older than the Snap release.
-  systemctl disable --now certbot.timer snap.certbot.renew.timer 2>/dev/null || true
+  for timer in certbot.timer snap.certbot.renew.timer arg-certbot-renew.timer donatello-certbot-renew.timer; do
+    systemctl is-active --quiet "$timer" 2>/dev/null && return 0
+  done
+  if [[ -z "$CERTBOT_BIN" ]]; then
+    for candidate in /snap/bin/certbot /usr/bin/certbot /usr/local/bin/certbot; do
+      if [[ -x "$candidate" ]]; then
+        CERTBOT_BIN="$candidate"
+        break
+      fi
+    done
+  fi
+  [[ -n "$CERTBOT_BIN" ]] || return 1
   cat > "$CERTBOT_TIMER_SERVICE" <<UNIT
 [Unit]
 Description=Renew ARG TLS certificate
@@ -1076,12 +1087,42 @@ port80_systemd_service() {
 
 available_tls_port() {
   has ss || return 1
-  local port
-  for port in 443 8443 9443 10443; do
-    if ! ss -H -ltn "sport = :$port" 2>/dev/null | rg -q .; then
-      printf '%s\n' "$port"
-      return 0
-    fi
+  if ! ss -H -ltn 'sport = :8443' 2>/dev/null | rg -q . \
+    && ! docker_tcp_port_is_published 8443; then
+    printf '%s\n' 8443
+    return 0
+  fi
+  return 1
+}
+
+docker_tcp_port_is_published() {
+  local requested_port="$1" container_port host_port
+  local -a container_ids=()
+  has docker || return 1
+  mapfile -t container_ids < <(docker ps -aq 2>/dev/null)
+  ((${#container_ids[@]} > 0)) || return 1
+
+  while read -r container_port host_port; do
+    [[ "$container_port" == */tcp && "$host_port" == "$requested_port" ]] && return 0
+  done < <(docker inspect --format '{{range $port, $bindings := .HostConfig.PortBindings}}{{range $bindings}}{{printf "%s %s\n" $port .HostPort}}{{end}}{{end}}' "${container_ids[@]}" 2>/dev/null)
+
+  return 1
+}
+
+matching_certbot_lineage() {
+  local host="$1" is_ip="$2" certificate key check
+  [[ -d /etc/letsencrypt/live ]] || return 1
+  check="-checkhost"
+  [[ "$is_ip" != y ]] || check="-checkip"
+  for certificate in /etc/letsencrypt/live/*/fullchain.pem; do
+    [[ -s "$certificate" ]] || continue
+    key="${certificate%fullchain.pem}privkey.pem"
+    [[ -s "$key" ]] || continue
+    openssl x509 -in "$certificate" -checkend 0 -noout >/dev/null 2>&1 \
+      && openssl x509 -in "$certificate" "$check" "$host" -noout >/dev/null 2>&1 \
+      || continue
+    printf '%s\n' "${certificate%/fullchain.pem}"
+    return 0
   done
   return 1
 }
@@ -1318,7 +1359,7 @@ configure_https() {
   require_systemd
   [[ -f "$SERVICE_FILE" ]] || die "ARG is not installed. Install it before configuring HTTPS."
 
-  local address confirmed host email dns_matches port existing_domain port80_unit env_backup is_ip
+  local address confirmed host email dns_matches port existing_domain port80_unit env_backup is_ip existing_lineage certificate_hash
   address="$(detect_public_ipv4 || true)"
   if [[ -n "$address" ]]; then
     info "Detected public IPv4 address: $address"
@@ -1376,42 +1417,51 @@ configure_https() {
     fi
   fi
 
-  read_answer 'Email address for certificate expiry notices: ' email
-  if [[ ! "$email" == *@*.* ]]; then
-    warn "The certificate email is invalid. Installation will continue without HTTPS; run 'sudo arg ssl' later."
-    return 0
-  fi
-  if ! install_https_dependencies; then
-    warn "Could not prepare certificate tools. Installation will continue without HTTPS; run 'sudo arg ssl' later."
-    return 0
-  fi
-  if [[ "$is_ip" == "y" ]] && ! ensure_ip_certbot; then
-    warn "The IP-certificate tools are unavailable. Installation will continue without HTTPS; run 'sudo arg ssl' later."
-    return 0
-  fi
-  port80_unit="$(port80_systemd_service)" || {
-    warn "TCP port 80 is occupied by a service ARG cannot safely pause. Installation will continue without HTTPS; configure HTTPS later after resolving the conflict."
+  port="$(available_tls_port)" || {
+    warn "ARG HTTPS uses its reserved port 8443. It is already in use; no certificate or listener was changed. Free 8443 and run 'sudo arg ssl' again."
     return 0
   }
-  if ! issue_certificate "$host" "$email" "$port80_unit" "$is_ip"; then
-    if [[ -n "$PORT80_STOPPED_UNIT" ]]; then
-      warn "A web service could not be restored after the certificate attempt. ZeroSSL fallback was skipped; restore the service and configure HTTPS later."
-      rm -f "$CERT_DEPLOY_HOOK"
+
+  existing_lineage="$(matching_certbot_lineage "$host" "$is_ip" || true)"
+  if [[ -n "$existing_lineage" ]]; then
+    CERT_NAME="${existing_lineage##*/}"
+    info "Reusing the existing, unexpired certificate for $host from $existing_lineage. Its source files and other HTTPS services will not be changed."
+  else
+    certificate_hash="$(printf '%s' "$host" | sha256sum | awk '{print substr($1,1,12)}')"
+    CERT_NAME="arg-$certificate_hash"
+    read_answer 'Email address for certificate expiry notices: ' email
+    if [[ ! "$email" == *@*.* ]]; then
+      warn "The certificate email is invalid. Installation will continue without HTTPS; run 'sudo arg ssl' later."
       return 0
     fi
-    if ! try_zerossl_fallback "$host" "$email" "$port80_unit" "$is_ip"; then
-      rm -f "$CERT_DEPLOY_HOOK"
-      warn "Certificate issuance failed. The panel remains available on its current address; HTTPS configuration was not changed. Open Panel Settings → SSL Certificates after installing a certificate manually."
+    if ! install_https_dependencies; then
+      warn "Could not prepare certificate tools. Installation will continue without HTTPS; run 'sudo arg ssl' later."
       return 0
+    fi
+    if [[ "$is_ip" == "y" ]] && ! ensure_ip_certbot; then
+      warn "The IP-certificate tools are unavailable. Installation will continue without HTTPS; run 'sudo arg ssl' later."
+      return 0
+    fi
+    port80_unit="$(port80_systemd_service)" || {
+      warn "TCP port 80 is occupied by a service ARG cannot safely pause. Installation will continue without HTTPS; configure HTTPS later after resolving the conflict."
+      return 0
+    }
+    if ! issue_certificate "$host" "$email" "$port80_unit" "$is_ip"; then
+      if [[ -n "$PORT80_STOPPED_UNIT" ]]; then
+        warn "A web service could not be restored after the certificate attempt. ZeroSSL fallback was skipped; restore the service and configure HTTPS later."
+        rm -f "$CERT_DEPLOY_HOOK"
+        return 0
+      fi
+      if ! try_zerossl_fallback "$host" "$email" "$port80_unit" "$is_ip"; then
+        rm -f "$CERT_DEPLOY_HOOK"
+        warn "Certificate issuance failed. The panel remains available on its current address; HTTPS configuration was not changed. Open Panel Settings → SSL Certificates after installing a certificate manually."
+        return 0
+      fi
     fi
   fi
 
-  port="$(available_tls_port)" || {
-    warn "No HTTPS port is available (tried 443, 8443, 9443, and 10443). The certificate remains on disk; ARG installation continues without HTTPS. Configure it later in Panel Settings → SSL Certificates."
-    return 0
-  }
   env_backup="$(mktemp /etc/arg/.arg.env.backup.XXXXXX)"
-  if ! cp -p "$ENV_FILE" "$env_backup" || ! copy_certificate_files "/etc/letsencrypt/live/$CERT_NAME"; then
+  if ! cp -p "$ENV_FILE" "$env_backup" || ! copy_certificate_files "${existing_lineage:-/etc/letsencrypt/live/$CERT_NAME}"; then
     rm -f "$env_backup"
     warn "The certificate was issued but could not be staged. Installation will continue without HTTPS; configure it later in Panel Settings."
     return 0
@@ -1429,7 +1479,9 @@ configure_https() {
     journalctl -u "$SERVICE_NAME" -n 30 --no-pager || true
     mv -f "$env_backup" "$ENV_FILE"
     rm -f "$DOMAIN_FILE" "$TLS_CERT" "$TLS_KEY" "$CERT_DEPLOY_HOOK"
-    "$CERTBOT_BIN" delete --cert-name "$CERT_NAME" --non-interactive >/dev/null 2>&1 || true
+    if [[ -z "$existing_lineage" ]]; then
+      "$CERTBOT_BIN" delete --cert-name "$CERT_NAME" --non-interactive >/dev/null 2>&1 || true
+    fi
     systemctl restart "$SERVICE_NAME" || true
     warn "The certificate was issued, but HTTPS did not start. The previous local panel settings were restored."
     return 0
@@ -1446,12 +1498,7 @@ configure_https() {
     warn "HTTPS is active, but panel certificate lineage could not be recorded; the compatibility renewal hook will continue matching the panel domain."
   fi
   say "HTTPS is active"
-  if [[ "$port" == "443" ]]; then
-    info "Panel URL: https://$host"
-  else
-    info "Panel URL: https://$host:$port"
-    warn "Port 443 is occupied. Allow inbound TCP port $port in your firewalls."
-  fi
+  info "Panel URL: https://$host:$port"
   info "Automatic renewal: twice-daily Certbot check"
   [[ "$is_ip" != "y" ]] || info "IP address certificates are short-lived and renew automatically."
   warn "Make sure inbound TCP port 80 is allowed by your provider firewall for certificate renewal."
@@ -1485,7 +1532,7 @@ show_access_summary() {
     tls_bind="$(awk -F= '$1 == "ARG_TLS_BIND" { sub(/^[^=]*=/, ""); print; exit }' "$ENV_FILE" 2>/dev/null || true)"
     tls_port="${tls_bind##*:}"
     [[ -n "$tls_port" && "$tls_port" != "443" ]] && domain="$domain:$tls_port"
-    [[ -n "$tls_port" ]] || domain="$domain:443"
+    [[ -n "$tls_port" ]] || domain="$domain:8443"
     panel_url="https://$domain"
     printf '\n  %sPANEL LOGIN%s\n  ' "$C_CYAN" "$C_RESET"
     printf '\033]8;;%s\033\\%s%s%s\033]8;;\033\\\n\n' "$panel_url" "$C_BOLD" "$panel_url" "$C_RESET"
@@ -2011,10 +2058,9 @@ change_port() {
   [[ -f "$ENV_FILE" ]] || die "Configuration was not found. ARG is not installed."
   local port current_port tls_bind tls_port env_backup domain nginx_backup
   port="${1:-}"
-  if [[ -z "$port" ]]; then read -r -p "New panel port (1024-65535): " port; fi
-  [[ "$port" =~ ^[0-9]{1,5}$ ]] || die "Invalid port. Enter a number from 1024 to 65535."
+  if [[ -z "$port" ]]; then read -r -p "HTTP panel port (8282): " port; fi
+  [[ "$port" == 8282 ]] || die "ARG HTTP is fixed to port 8282."
   port=$((10#$port))
-  (( port >= 1024 && port <= 65535 )) || die "Invalid port. Enter a number from 1024 to 65535."
   current_port="$(panel_port)"
   tls_bind="$(awk -F= '$1 == "ARG_TLS_BIND" { sub(/^[^=]*=/, ""); print; exit }' "$ENV_FILE" 2>/dev/null || true)"
   tls_port="${tls_bind##*:}"
@@ -2078,10 +2124,9 @@ change_tls_port() {
   [[ -z "$confirmation_mode" || "$confirmation_mode" == web-confirm ]] || die "Invalid HTTPS port confirmation mode."
   exec 9>/run/arg-tls-port-change.lock
   flock -n 9 || die "Another ARG port change is already running. Wait for it to finish."
-  if [[ -z "$port" ]]; then read -r -p "New panel HTTPS port (1024-65535): " port; fi
-  [[ "$port" =~ ^[0-9]{1,5}$ ]] || die "Invalid port. Enter a number from 1024 to 65535."
+  if [[ -z "$port" ]]; then read -r -p "HTTPS panel port (8443): " port; fi
+  [[ "$port" == 8443 ]] || die "ARG HTTPS is fixed to port 8443."
   port=$((10#$port))
-  (( port >= 1024 && port <= 65535 )) || die "Invalid port. Enter a number from 1024 to 65535."
 
   current_bind="$(awk -F= '$1 == "ARG_TLS_BIND" { sub(/^[^=]*=/, ""); print; exit }' "$ENV_FILE" 2>/dev/null || true)"
   [[ -n "$current_bind" ]] || die "HTTPS is not active. Configure a certificate before changing its port."
@@ -2095,8 +2140,8 @@ change_tls_port() {
     say "HTTPS is already using port $port."
     return 0
   fi
-  if ss -H -ltn "sport = :$port" 2>/dev/null | rg -q .; then
-    die "Port $port is already in use. Choose a free port; 443 may be occupied by a website's Nginx listener."
+  if ss -H -ltn "sport = :$port" 2>/dev/null | rg -q . || docker_tcp_port_is_published "$port"; then
+    die "Port 8443 is already in use. Free ARG's reserved HTTPS port and try again."
   fi
   pending_file=/run/arg-tls-port-change.pending
   if [[ "$confirmation_mode" == web-confirm && -e "$pending_file" ]]; then
@@ -2215,6 +2260,11 @@ manage_app() {
         systemctl "$2" "$SERVICE_NAME"
         ;;
       logs) journalctl -u "$SERVICE_NAME" -n "${3:-100}" --no-pager ;;
+      setup-code) get_setup_code ;;
+      setup)
+        [[ "${3:-}" == code ]] || die "Usage: sudo arg manage setup code"
+        get_setup_code
+        ;;
       port) change_port "${3:-}" ;;
       tls-port) change_tls_port "${3:-}" "${4:-}" ;;
       tls-port-confirm) confirm_tls_port_change "${3:-}" ;;
@@ -2501,26 +2551,16 @@ delete_app() {
       ufw --force delete "$rule_id" >/dev/null 2>&1 || true
     done < <(ufw status numbered 2>/dev/null | awk '/# ARG / || /# DONATELLO / {if(match($0,/^[[:space:]]*\[[[:space:]]*[0-9]+\]/)){id=substr($0,RSTART,RLENGTH); gsub(/[^0-9]/,"",id); print id}}' | sort -rn)
   fi
-  systemctl disable --now arg-certbot-renew.timer donatello-certbot-renew.timer 2>/dev/null || true
-  rm -f "$CERTBOT_TIMER_SERVICE" "$CERTBOT_TIMER_UNIT" \
-    "$OLD_CERTBOT_TIMER_SERVICE" "$OLD_CERTBOT_TIMER_UNIT"
+  # The ARG timer runs Certbot's global renewal sweep, which may serve other
+  # sites on this host. Leave renewal timers and their units in place.
   rm -f "$SERVICE_FILE" "$PRIVILEGED_SERVICE_FILE" "$OLD_SERVICE_FILE" "$OLD_PRIVILEGED_SERVICE_FILE" \
     "$BINARY" "$CLI" "$LEGACY_INSTALLER" "$OLD_CLI" "$OLD_LEGACY_INSTALLER" \
     "$SUDOERS_FILE" /etc/sudoers.d/donatello-ufw-status \
     "$UFW_HELPER" "$PORT_HELPER" "$UPDATE_HELPER" "$DB_BACKUP_TOOL" /usr/local/lib/donatello/ufw-helper
   rm -f "$LEGACY_NGINX_SITE_LINK" "$LEGACY_NGINX_SITE" "$OLD_NGINX_SITE_LINK" "$OLD_NGINX_SITE" \
     "$CERT_DEPLOY_HOOK" "$OLD_CERT_DEPLOY_HOOK"
-  if [[ -x /snap/bin/certbot ]]; then
-    for cert_name in "$CERT_NAME" "$LEGACY_SERVICE_NAME"; do
-      [[ -d "/etc/letsencrypt/live/$cert_name" ]] || continue
-      /snap/bin/certbot delete --cert-name "$cert_name" --non-interactive >/dev/null 2>&1 || true
-    done
-  elif has certbot; then
-    for cert_name in "$CERT_NAME" "$LEGACY_SERVICE_NAME"; do
-      [[ -d "/etc/letsencrypt/live/$cert_name" ]] || continue
-      certbot delete --cert-name "$cert_name" --non-interactive >/dev/null 2>&1 || true
-    done
-  fi
+  # Certbot lineages may also serve another website. ARG never deletes shared or
+  # user-managed certificates during uninstall; the owner can remove them later.
   if has nginx; then
     nginx -t >/dev/null 2>&1 && systemctl reload nginx 2>/dev/null || true
   fi
@@ -2572,6 +2612,8 @@ Usage:
   sudo bash install.sh             Open the interactive installer menu
   sudo bash install.sh install     Install ARG
   sudo arg manage [status|start|stop|restart|logs|port|ssl|update|delete]
+  sudo arg setup code
+  sudo arg setup-code
   sudo arg ssl
   sudo arg update
   sudo arg cancel-update
@@ -2591,6 +2633,7 @@ Commands:
   cancel-update    Cancel an active update or clear a stale update lock
   rollback         Restore the last saved ARG binary and restart the service
   password         Reset an account password as root
+  setup code       Display the first-administrator setup code
   ssl              Obtain a Let's Encrypt certificate and enable Rust TLS
   delete           Uninstall the service while preserving application data
   delete --purge   Uninstall and remove all configuration and application data
@@ -2607,6 +2650,11 @@ case "${1:-menu}" in
   install) install_app ;;
   manage) manage_app "$@" ;;
   menu) main_menu ;;
+  setup-code) get_setup_code ;;
+  setup)
+    [[ "${2:-}" == code ]] || die "Usage: sudo arg setup code"
+    get_setup_code
+    ;;
   status) show_status ;;
   start|stop|restart)
     require_root "$1"

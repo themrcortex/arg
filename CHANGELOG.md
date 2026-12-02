@@ -9,12 +9,14 @@
 
 ### Changed
 - Expand application, Nginx, S3, and node-management flows with safer deployment planning, runtime inventory, mesh diagnostics, and clearer status reporting.
+- Reserve panel HTTP/HTTPS listeners to ports `8282` and `8443`, reuse matching certificates safely, and support manual certificate paths without disturbing website TLS.
 - Align filesystem usage calculations with `df` and document Docker networking, cleanup behavior, and storage accounting in English and Persian.
 
 ### Fixed
 - Allow local node disconnection when remote revocation is unavailable while preserving permission-denied safeguards.
 - Prevent Nginx reconciliation deadlocks and authorize Docker optimization status requests correctly.
 - Harden WordPress secret storage, deployment validation, and application Nginx configuration.
+- Provide working first-administrator setup-code CLI commands and preserve shared Certbot timers and certificate lineages.
 
 ## v0.7.9-dev.20 — 2026-11-14
 
