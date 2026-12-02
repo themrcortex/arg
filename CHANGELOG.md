@@ -12,6 +12,7 @@
 
 ### Fixed
 - Distinguish an unavailable GitHub release lookup from a confirmed missing artifact, and use source compilation as a safe fallback.
+- Upgrade SQLite bindings and URL parsing to patched releases flagged by the Rust advisory audit.
 
 ## v0.7.11-dev.1 — 2026-12-02
 
