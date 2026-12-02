@@ -17,6 +17,7 @@ sudo arg
 | `sudo arg manage port` | انتقال Listener HTTP به پورت ثابت `8282` |
 | `sudo arg manage tls-port 8443` | انتقال امن HTTPS به پورت ثابت `8443` |
 | `sudo arg ssl` | راه‌اندازی گواهی و TLS پنل؛ انتخاب سرویس‌دهنده در نصب‌کننده |
+| `sudo arg setup code` (`sudo arg setup-code`) | نمایش کد ساخت مدیر اول، تا پیش از ایجاد حساب مدیر |
 | `sudo arg update` | انتخاب شاخه و Cache و اجرای بروزرسانی |
 | `sudo arg update main complete` | دریافت main و پاک‌سازی Cache قبل/بعد از Build |
 | `sudo arg update development fast` | دریافت نسخهٔ آزمایشی و نگه‌داشتن Cache |

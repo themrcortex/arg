@@ -17,6 +17,7 @@ Move with the arrow keys, type an option number, and press Enter. On startup the
 | `sudo arg manage port` | Move the HTTP listener to ARG's fixed port `8282` |
 | `sudo arg manage tls-port 8443` | Safely move HTTPS to ARG's fixed port `8443` |
 | `sudo arg ssl` | Configure a certificate and panel TLS |
+| `sudo arg setup code` (`sudo arg setup-code`) | Display the first-admin setup code before an administrator exists |
 | `sudo arg update` | Choose a branch and cache policy, then update |
 | `sudo arg update main complete` | Fetch stable main and clear build cache before/after compilation |
 | `sudo arg update development fast` | Fetch prerelease development and retain the cache |

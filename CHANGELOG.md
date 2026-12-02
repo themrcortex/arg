@@ -1,5 +1,16 @@
 # ARG Change Log
 
+## v0.7.9-dev.21 — 2026-12-02
+
+### Fixed
+- Add working `sudo arg setup code` and `sudo arg setup-code` commands for retrieving the first-administrator setup code.
+- Restrict ARG listeners to HTTP `8282` and HTTPS `8443`, and detect Docker-published ports, including stopped containers, before using HTTPS.
+- Reuse valid matching Certbot certificates and preserve host-wide renewal timers and certificates when ARG is installed, configured, or removed.
+
+### Improved
+- Accept manually managed certificates from supported system and Caddy certificate directories, validate certificate identity and key pairing, and clearly document certificate renewal behavior.
+- Update Persian and English CLI, installation, settings, and troubleshooting guidance.
+
 ## v0.7.9-dev.20 — 2026-11-14
 
 ### Fixed

@@ -2260,6 +2260,11 @@ manage_app() {
         systemctl "$2" "$SERVICE_NAME"
         ;;
       logs) journalctl -u "$SERVICE_NAME" -n "${3:-100}" --no-pager ;;
+      setup-code) get_setup_code ;;
+      setup)
+        [[ "${3:-}" == code ]] || die "Usage: sudo arg manage setup code"
+        get_setup_code
+        ;;
       port) change_port "${3:-}" ;;
       tls-port) change_tls_port "${3:-}" "${4:-}" ;;
       tls-port-confirm) confirm_tls_port_change "${3:-}" ;;
@@ -2607,6 +2612,8 @@ Usage:
   sudo bash install.sh             Open the interactive installer menu
   sudo bash install.sh install     Install ARG
   sudo arg manage [status|start|stop|restart|logs|port|ssl|update|delete]
+  sudo arg setup code
+  sudo arg setup-code
   sudo arg ssl
   sudo arg update
   sudo arg cancel-update
@@ -2626,6 +2633,7 @@ Commands:
   cancel-update    Cancel an active update or clear a stale update lock
   rollback         Restore the last saved ARG binary and restart the service
   password         Reset an account password as root
+  setup code       Display the first-administrator setup code
   ssl              Obtain a Let's Encrypt certificate and enable Rust TLS
   delete           Uninstall the service while preserving application data
   delete --purge   Uninstall and remove all configuration and application data
@@ -2642,6 +2650,11 @@ case "${1:-menu}" in
   install) install_app ;;
   manage) manage_app "$@" ;;
   menu) main_menu ;;
+  setup-code) get_setup_code ;;
+  setup)
+    [[ "${2:-}" == code ]] || die "Usage: sudo arg setup code"
+    get_setup_code
+    ;;
   status) show_status ;;
   start|stop|restart)
     require_root "$1"
