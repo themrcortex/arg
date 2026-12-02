@@ -1,5 +1,21 @@
 # ARG Change Log
 
+## v0.7.9 — 2026-12-02
+
+### Added
+- Add managed application workflows for production and staging, persistent deployment drafts, runtime selection, release history, health checks, and rollback controls.
+- Add WordPress deployment support, scoped AI-agent MCP access, and administrator-approved deployment and root-command workflows.
+- Add Docker network topology, per-container resource controls, and server cleanup tools with reclaimable-space estimates.
+
+### Changed
+- Expand application, Nginx, S3, and node-management flows with safer deployment planning, runtime inventory, mesh diagnostics, and clearer status reporting.
+- Align filesystem usage calculations with `df` and document Docker networking, cleanup behavior, and storage accounting in English and Persian.
+
+### Fixed
+- Allow local node disconnection when remote revocation is unavailable while preserving permission-denied safeguards.
+- Prevent Nginx reconciliation deadlocks and authorize Docker optimization status requests correctly.
+- Harden WordPress secret storage, deployment validation, and application Nginx configuration.
+
 ## v0.7.9-dev.20 — 2026-11-14
 
 ### Fixed
