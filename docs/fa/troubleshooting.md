@@ -2,7 +2,7 @@
 
 1. `sudo arg status` را اجرا کن؛ اگر service فعال نیست، `sudo arg start` و journal را ببین.
 2. `sudo ss -lntp` را برای پورت واقعی بررسی کن.
-3. با SSH روی خود VPS تست کن: `curl -v http://127.0.0.1:8282/api/state` یا پورت پیکربندی‌شده.
+3. با SSH روی خود VPS تست کن: `curl -v http://127.0.0.1:8282/api/state`؛ پورت HTTPS ثابت ARG برابر `8443` است.
 4. اگر loopback جواب می‌دهد اما بیرون نه، Security Group/Firewall ارائه‌دهنده، UFW، bind عمومی و مسیر شبکه را بررسی کن.
 5. اگر HTTPS است، domain/IP داخل SAN گواهی، پورت TLS، proxy headerها و زمان VPS را بررسی کن.
 

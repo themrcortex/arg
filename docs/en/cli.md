@@ -14,7 +14,8 @@ Move with the arrow keys, type an option number, and press Enter. On startup the
 | `sudo arg status` | Show ARG's systemd service status |
 | `sudo arg start` / `stop` / `restart` | Control the panel service |
 | `sudo arg logs [count]` | Show service logs; defaults to 100 lines |
-| `sudo arg manage port` | Change the panel port through the menu |
+| `sudo arg manage port` | Move the HTTP listener to ARG's fixed port `8282` |
+| `sudo arg manage tls-port 8443` | Safely move HTTPS to ARG's fixed port `8443` |
 | `sudo arg ssl` | Configure a certificate and panel TLS |
 | `sudo arg update` | Choose a branch and cache policy, then update |
 | `sudo arg update main complete` | Fetch stable main and clear build cache before/after compilation |
@@ -33,7 +34,7 @@ Use the exact English values `main`, `development`, `fast`, and `complete`. If b
 - **Service status:** systemd health and process information.
 - **Start / Stop / Restart:** control `arg.service`. Stop makes the panel unavailable but does not shut down Linux.
 - **View service logs:** `journalctl` output for diagnosis.
-- **Change panel port:** update the bind port and synchronize managed firewall rules. Keep a safe SSH path before changing network access.
+- **Change panel port:** migrate the HTTP listener to `8282` and synchronize managed firewall rules. HTTPS migration uses `8443` and retains the current certificate.
 - **Configure HTTPS / SSL:** request a certificate and configure Rust TLS, or continue with manual certificate configuration.
 - **Update ARG:** choose Git branch and cache policy, build, and install while retaining the previous release.
 - **Uninstall:** remove ARG-owned files and optionally keep the database.

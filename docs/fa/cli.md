@@ -14,7 +14,8 @@ sudo arg
 | `sudo arg status` | وضعیت systemd سرویس ARG |
 | `sudo arg start` / `stop` / `restart` | کنترل سرویس پنل |
 | `sudo arg logs [تعداد]` | نمایش گزارش سرویس؛ پیش‌فرض 100 خط |
-| `sudo arg manage port` | تغییر پورت پنل از منو |
+| `sudo arg manage port` | انتقال Listener HTTP به پورت ثابت `8282` |
+| `sudo arg manage tls-port 8443` | انتقال امن HTTPS به پورت ثابت `8443` |
 | `sudo arg ssl` | راه‌اندازی گواهی و TLS پنل؛ انتخاب سرویس‌دهنده در نصب‌کننده |
 | `sudo arg update` | انتخاب شاخه و Cache و اجرای بروزرسانی |
 | `sudo arg update main complete` | دریافت main و پاک‌سازی Cache قبل/بعد از Build |
@@ -33,7 +34,7 @@ sudo arg
 - **Service status:** وضعیت systemd، PID و گزارش وضعیت.
 - **Start / Stop / Restart:** کنترل `arg.service`؛ Stop دسترسی پنل را قطع می‌کند اما سیستم‌عامل را خاموش نمی‌کند.
 - **View service logs:** گزارش‌های `journalctl` برای عیب‌یابی.
-- **Change panel port:** تغییر bind پورت و همگام‌سازی Firewall؛ از بازماندن SSH به‌عنوان راه برگشت مطمئن شو.
+- **Change panel port:** انتقال HTTP به `8282` و همگام‌سازی Firewall؛ انتقال HTTPS نیز به `8443` انجام می‌شود و گواهی فعلی را حفظ می‌کند.
 - **Configure HTTPS / SSL:** صدور گواهی، تنظیم Rust TLS یا ادامه با تنظیم دستی.
 - **Update ARG:** انتخاب شاخهٔ Git، سیاست Cache، ساخت و نصب اتمیک با نگهداری نسخهٔ قبل.
 - **Uninstall:** پاک‌کردن فایل‌های متعلق به ARG؛ می‌توان دیتابیس را نگه داشت.

@@ -49,6 +49,8 @@ const PANEL_TLS_LINEAGE_FILE: &str = "/etc/arg/https-cert-lineage";
 const PANEL_TLS_DEPLOY_HOOK: &str = "/etc/letsencrypt/renewal-hooks/deploy/arg";
 const PANEL_CERTBOT_TIMER: &str = "/etc/systemd/system/arg-certbot-renew.timer";
 const PANEL_CERTBOT_SERVICE: &str = "/etc/systemd/system/arg-certbot-renew.service";
+const PANEL_HTTP_PORT: u16 = 8282;
+const PANEL_HTTPS_PORT: u16 = 8443;
 const PRIVILEGED_REQUEST_MAX_BYTES: usize = 4 * 1024 * 1024;
 const PRIVILEGED_RESPONSE_MAX_BYTES: usize = 32 * 1024 * 1024;
 const PRIVILEGED_REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
@@ -1093,7 +1095,7 @@ async fn get_panel_port(State(state): State<AppState>, headers: HeaderMap) -> Ap
                 .next()
                 .and_then(|part| part.parse::<u16>().ok())
         })
-        .unwrap_or(8282);
+        .unwrap_or(PANEL_HTTP_PORT);
     Ok(Json(json!({"port": port})))
 }
 async fn change_panel_port(
@@ -1102,10 +1104,10 @@ async fn change_panel_port(
     Json(input): Json<PanelPortInput>,
 ) -> ApiResult {
     check_origin(&headers)?;
-    if input.port < 1024 {
+    if input.port != PANEL_HTTP_PORT {
         return Err(error(
             StatusCode::BAD_REQUEST,
-            "Choose a port from 1024 to 65535",
+            "ARG HTTP is fixed to port 8282.",
         ));
     }
     let db = state.lock().unwrap();
@@ -1146,10 +1148,13 @@ async fn change_panel_tls_port(
     Json(input): Json<PanelTlsPortInput>,
 ) -> ApiResult {
     check_origin(&headers)?;
-    if !(1024..=65535).contains(&input.port) {
+    let current_tls_port = env::var("ARG_TLS_BIND")
+        .ok()
+        .and_then(|bind| bind.rsplit(':').next()?.parse::<u16>().ok());
+    if input.port != PANEL_HTTPS_PORT && Some(input.port) != current_tls_port {
         return Err(error(
             StatusCode::BAD_REQUEST,
-            "HTTPS port must be between 1024 and 65535",
+            "ARG HTTPS uses port 8443. Use the safe port-change action to migrate an older port.",
         ));
     }
     let actor = {
@@ -1350,7 +1355,8 @@ async fn get_panel_tls_settings(State(state): State<AppState>, headers: HeaderMa
         ),
         _ => (configured_cert, configured_key),
     };
-    let bind = env::var("ARG_TLS_BIND").unwrap_or_else(|_| "0.0.0.0:443".to_owned());
+    let bind = env::var("ARG_TLS_BIND")
+        .unwrap_or_else(|_| format!("0.0.0.0:{PANEL_HTTPS_PORT}"));
     let server_name = fs::read_to_string("/etc/arg/https-domain")
         .unwrap_or_default()
         .trim()
@@ -1359,15 +1365,16 @@ async fn get_panel_tls_settings(State(state): State<AppState>, headers: HeaderMa
         .rsplit(':')
         .next()
         .and_then(|part| part.parse::<u16>().ok())
-        .unwrap_or(443);
+        .unwrap_or(PANEL_HTTPS_PORT);
     let certificate_present =
         !certificate_path.is_empty() && PathBuf::from(&certificate_path).is_file();
     let private_key_present =
         !private_key_path.is_empty() && PathBuf::from(&private_key_path).is_file();
     let renewal_hook_present = PathBuf::from(PANEL_TLS_DEPLOY_HOOK).is_file();
-    let renewal_timer_present = PathBuf::from(PANEL_CERTBOT_TIMER).is_file()
-        || systemd_unit_available("certbot.timer")
-        || systemd_unit_available("snap.certbot.renew.timer");
+    let renewal_timer_present = systemd_unit_active("arg-certbot-renew.timer")
+        || systemd_unit_active("certbot.timer")
+        || systemd_unit_active("snap.certbot.renew.timer")
+        || systemd_unit_active("donatello-certbot-renew.timer");
     let auto_renewal = if let Some(lineage) = renewal_lineage {
         renewal_hook_present && renewal_timer_present && PathBuf::from(lineage).is_dir()
     } else if saved_lineage.is_none() {
@@ -1412,10 +1419,13 @@ async fn update_panel_tls_settings(
     Json(input): Json<PanelTlsInput>,
 ) -> ApiResult {
     check_origin(&headers)?;
-    if !(1024..=65535).contains(&input.port) {
+    let current_tls_port = env::var("ARG_TLS_BIND")
+        .ok()
+        .and_then(|bind| bind.rsplit(':').next()?.parse::<u16>().ok());
+    if input.port != PANEL_HTTPS_PORT && Some(input.port) != current_tls_port {
         return Err(error(
             StatusCode::BAD_REQUEST,
-            "HTTPS port must be between 1024 and 65535",
+            "ARG HTTPS uses port 8443. Use the safe port-change action to migrate an older port.",
         ));
     }
     let actor = {
@@ -3579,27 +3589,105 @@ fn stop_root_terminal(request: &Value) -> Result<(), String> {
 }
 
 fn valid_tls_source_path(value: &str, private_key: bool) -> bool {
-    let expected = if private_key {
-        "privkey.pem"
+    use std::path::Component;
+    let path = std::path::Path::new(value);
+    if !path.is_absolute()
+        || path
+            .components()
+            .any(|component| matches!(component, Component::ParentDir | Component::CurDir))
+    {
+        return false;
+    }
+    if value == if private_key {
+        "/etc/arg/tls/privkey.pem"
     } else {
-        "fullchain.pem"
-    };
-    if value == format!("/etc/arg/tls/{expected}") {
+        "/etc/arg/tls/fullchain.pem"
+    } {
         return true;
     }
-    let Some(remainder) = value.strip_prefix("/etc/letsencrypt/live/") else {
+    if value.starts_with("/etc/letsencrypt/live/") {
+        let Some(remainder) = value.strip_prefix("/etc/letsencrypt/live/") else {
+            return false;
+        };
+        let Some((name, file)) = remainder.split_once('/') else {
+            return false;
+        };
+        return !name.is_empty()
+            && name.len() <= 128
+            && name
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
+            && !name.starts_with('.')
+            && !file.contains('/')
+            && file == if private_key { "privkey.pem" } else { "fullchain.pem" };
+    }
+
+    let has_extension = |extensions: &[&str]| {
+        path.extension()
+            .and_then(|extension| extension.to_str())
+            .is_some_and(|extension| extensions.contains(&extension))
+    };
+    let caddy_volume_path = caddy_certificate_volume_path(path);
+    if private_key {
+        (path.starts_with("/etc/ssl/private")
+            || path.starts_with("/etc/nginx/ssl")
+            || path.starts_with("/etc/caddy/certs")
+            || caddy_volume_path)
+            && has_extension(&["pem", "key"])
+    } else {
+        (path.starts_with("/etc/ssl/certs")
+            || path.starts_with("/etc/nginx/ssl")
+            || path.starts_with("/etc/caddy/certs")
+            || caddy_volume_path)
+            && has_extension(&["pem", "crt", "cer"])
+    }
+}
+
+fn caddy_certificate_volume_path(path: &std::path::Path) -> bool {
+    use std::path::Component;
+    let Ok(relative) = path.strip_prefix("/var/lib/docker/volumes") else {
         return false;
     };
-    let Some((name, file)) = remainder.split_once('/') else {
+    let components = relative
+        .components()
+        .map(|component| match component {
+            Component::Normal(value) => Some(value.to_string_lossy().into_owned()),
+            _ => None,
+        })
+        .collect::<Option<Vec<_>>>();
+    let Some(components) = components else {
         return false;
     };
-    !name.is_empty()
-        && name.len() <= 128
-        && name
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
-        && !name.starts_with('.')
-        && file == expected
+    let [volume, data, caddy, certificates, rest @ ..] = components.as_slice() else {
+        return false;
+    };
+    volume
+        .as_str()
+        .bytes()
+        .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
+        && !volume.starts_with('.')
+        && data.as_str() == "_data"
+        && caddy.as_str() == "caddy"
+        && certificates.as_str() == "certificates"
+        && rest.len() >= 3
+}
+
+fn valid_tls_canonical_path(path: &std::path::Path, private_key: bool) -> bool {
+    if path.starts_with("/etc/arg/tls") || path.starts_with("/etc/letsencrypt/archive") {
+        return true;
+    }
+    if private_key {
+        path.starts_with("/etc/ssl/private")
+            || path.starts_with("/etc/nginx/ssl")
+            || path.starts_with("/etc/caddy/certs")
+            || caddy_certificate_volume_path(path)
+    } else {
+        path.starts_with("/etc/ssl/certs")
+            || path.starts_with("/usr/share/ca-certificates")
+            || path.starts_with("/etc/nginx/ssl")
+            || path.starts_with("/etc/caddy/certs")
+            || caddy_certificate_volume_path(path)
+    }
 }
 
 fn panel_tls_lineage_from_source(value: &str) -> Option<String> {
@@ -3690,6 +3778,51 @@ fn systemd_unit_available(name: &str) -> bool {
     .any(|directory| std::path::Path::new(directory).join(name).exists())
 }
 
+fn systemd_unit_active(name: &str) -> bool {
+    std::process::Command::new("systemctl")
+        .args(["is-active", "--quiet", name])
+        .status()
+        .is_ok_and(|status| status.success())
+}
+
+fn docker_tcp_port_is_published(port: u16) -> bool {
+    let containers = std::process::Command::new("docker")
+        .args(["ps", "-aq"])
+        .output();
+    let Ok(containers) = containers else {
+        return false;
+    };
+    if !containers.status.success() {
+        return false;
+    }
+    let ids = String::from_utf8_lossy(&containers.stdout)
+        .lines()
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .collect::<Vec<_>>();
+    if ids.is_empty() {
+        return false;
+    }
+    let mut args = vec![
+        "inspect",
+        "--format",
+        "{{range $port, $bindings := .HostConfig.PortBindings}}{{range $bindings}}{{printf \"%s %s\\n\" $port .HostPort}}{{end}}{{end}}",
+    ];
+    args.extend(ids);
+    std::process::Command::new("docker")
+        .args(args)
+        .output()
+        .ok()
+        .filter(|output| output.status.success())
+        .is_some_and(|output| {
+            String::from_utf8_lossy(&output.stdout).lines().any(|line| {
+                let mut fields = line.split_whitespace();
+                fields.next().is_some_and(|container_port| container_port.ends_with("/tcp"))
+                    && fields.next().is_some_and(|host_port| host_port == port.to_string())
+            })
+        })
+}
+
 fn enable_panel_certbot_renewal_timer() -> Result<(), String> {
     let systemctl = |args: &[&str]| -> Result<(), String> {
         let output = std::process::Command::new("systemctl")
@@ -3708,13 +3841,10 @@ fn enable_panel_certbot_renewal_timer() -> Result<(), String> {
         "arg-certbot-renew.timer",
         "certbot.timer",
         "snap.certbot.renew.timer",
+        "donatello-certbot-renew.timer",
     ] {
-        if timer == "arg-certbot-renew.timer" {
-            if std::path::Path::new(PANEL_CERTBOT_TIMER).exists() {
-                return systemctl(&["enable", "--now", timer]);
-            }
-        } else if systemd_unit_available(timer) {
-            return systemctl(&["enable", "--now", timer]);
+        if systemd_unit_available(timer) && systemctl(&["is-active", "--quiet", timer]).is_ok() {
+            return Ok(());
         }
     }
 
@@ -3819,19 +3949,24 @@ fn configure_panel_tls(request: &Value) -> Value {
         .as_u64()
         .filter(|port| (1024..=65535).contains(port))
     else {
-        return failure("HTTPS port must be between 1024 and 65535.".into());
+        return failure("HTTPS port is invalid.".into());
     };
     let current_bind = fs::read_to_string("/etc/arg/arg.env")
         .unwrap_or_default()
         .lines()
         .find_map(|line| line.strip_prefix("ARG_TLS_BIND="))
         .and_then(|bind| bind.rsplit(':').next()?.parse::<u16>().ok());
+    if port != PANEL_HTTPS_PORT as u64 && current_bind != Some(port as u16) {
+        return failure("ARG HTTPS is fixed to port 8443. Use the safe port-change action to migrate an older port.".into());
+    }
+    if current_bind != Some(port as u16) && current_bind.is_some() {
+        return failure("Use the safe HTTPS port-change action to move ARG to port 8443.".into());
+    }
     if current_bind != Some(port as u16)
-        && std::net::TcpListener::bind((std::net::Ipv4Addr::UNSPECIFIED, port as u16)).is_err()
+        && (std::net::TcpListener::bind((std::net::Ipv4Addr::UNSPECIFIED, port as u16)).is_err()
+            || docker_tcp_port_is_published(port as u16))
     {
-        return failure(format!(
-            "HTTPS port {port} is already in use. Choose another free port, for example 8443."
-        ));
+        return failure("ARG's reserved HTTPS port 8443 is unavailable. Free it and try again.".into());
     }
     if !valid_tls_source_path(certificate_source, false)
         || !valid_tls_source_path(private_key_source, true)
@@ -3861,18 +3996,14 @@ fn configure_panel_tls(request: &Value) -> Value {
             return failure("Private key file was not found. Copy it to the server first.".into())
         }
     };
-    if !certificate_source.starts_with("/etc/arg/tls")
-        && !certificate_source.starts_with("/etc/letsencrypt/archive")
-    {
+    if !valid_tls_canonical_path(&certificate_source, false) {
         return failure(
-            "Certificate symlink resolves outside the allowed certificate directories.".into(),
+            "Certificate path resolves outside the supported certificate directories.".into(),
         );
     }
-    if !private_key_source.starts_with("/etc/arg/tls")
-        && !private_key_source.starts_with("/etc/letsencrypt/archive")
-    {
+    if !valid_tls_canonical_path(&private_key_source, true) {
         return failure(
-            "Private-key symlink resolves outside the allowed certificate directories.".into(),
+            "Private-key path resolves outside the supported certificate directories.".into(),
         );
     }
     let cert_meta = match fs::metadata(&certificate_source) {
@@ -3945,9 +4076,10 @@ fn configure_panel_tls(request: &Value) -> Value {
     let lineage_marker_exists = PathBuf::from(PANEL_TLS_LINEAGE_FILE).exists();
     let legacy_renewal_is_configured = !lineage_marker_exists
         && PathBuf::from(PANEL_TLS_DEPLOY_HOOK).is_file()
-        && (PathBuf::from(PANEL_CERTBOT_TIMER).is_file()
-            || systemd_unit_available("certbot.timer")
-            || systemd_unit_available("snap.certbot.renew.timer"));
+        && (systemd_unit_active("arg-certbot-renew.timer")
+            || systemd_unit_active("certbot.timer")
+            || systemd_unit_active("snap.certbot.renew.timer")
+            || systemd_unit_active("donatello-certbot-renew.timer"));
     let preserve_legacy_renewal = certificate_lineage.is_none() && legacy_renewal_is_configured;
 
     let tls_dir = PathBuf::from("/etc/arg/tls");
@@ -4286,9 +4418,9 @@ fn execute_privileged_request(request: &Value) -> Value {
     if action == "tls-port-change" {
         let Some(port) = request["port"]
             .as_u64()
-            .filter(|port| (1024..=65535).contains(port))
+            .filter(|port| *port == PANEL_HTTPS_PORT as u64)
         else {
-            return json!({"ok":false,"error":"HTTPS port must be between 1024 and 65535."});
+            return json!({"ok":false,"error":"ARG HTTPS is fixed to port 8443."});
         };
         let output = std::process::Command::new("/usr/local/lib/arg/port-helper")
             .args(["https", &port.to_string()])
@@ -5589,7 +5721,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let app = routes::router(state);
     let tls_cert = env::var("ARG_TLS_CERT").ok();
     let tls_key = env::var("ARG_TLS_KEY").ok();
-    let bind = env::var("ARG_BIND").unwrap_or_else(|_| "127.0.0.1:8282".into());
+    let bind = env::var("ARG_BIND")
+        .unwrap_or_else(|_| format!("127.0.0.1:{PANEL_HTTP_PORT}"));
     let addr: SocketAddr = bind.parse()?;
     let http_addr = http_listener_addr(addr, tls_cert.is_some() && tls_key.is_some());
     println!("ARG listening at http://{http_addr}");
@@ -5600,7 +5733,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .install_default()
                 .map_err(|_| "Failed to configure the TLS crypto provider")?;
             let tls_bind = env::var("ARG_TLS_BIND")
-                .unwrap_or_else(|_| "0.0.0.0:443".into())
+                .unwrap_or_else(|_| format!("0.0.0.0:{PANEL_HTTPS_PORT}"))
                 .parse::<SocketAddr>()?;
             let tls = axum_server::tls_rustls::RustlsConfig::from_pem_file(cert, key).await?;
             println!("ARG listening at https://{tls_bind}");

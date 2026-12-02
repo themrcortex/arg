@@ -2,7 +2,7 @@
 
 1. Run `sudo arg status`; if the service is stopped, start it and inspect the journal.
 2. Check the actual port with `sudo ss -lntp`.
-3. Test on the VPS: `curl -v http://127.0.0.1:8282/api/state` or the configured port.
+3. Test on the VPS: `curl -v http://127.0.0.1:8282/api/state`; ARG's HTTPS listener uses port `8443`.
 4. If loopback works but remote access fails, inspect provider firewall/security group, UFW, public bind, and routing.
 5. For HTTPS, inspect certificate SAN for the hostname/IP, TLS port, proxy headers, and VPS clock.
 
