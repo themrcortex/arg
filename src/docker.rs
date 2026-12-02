@@ -216,15 +216,17 @@ pub(super) async fn docker_operation(
             "Confirm this Docker operation before continuing",
         ));
     }
-    let _update_guard = if ["arg-build-cache-prune", "optimization-full"].contains(&input.action.as_str()) {
-        UPDATE_OPERATION_GATE.write().await
-    } else {
-        UPDATE_OPERATION_GATE.read().await
-    };
     if ["server-logs-prune", "optimization-full"].contains(&input.action.as_str()) && ![7, 30, 90].contains(&input.retention_days) {
         return Err(error(StatusCode::BAD_REQUEST, "مدت نگه‌داری لاگ معتبر نیست."));
     }
-    let result = privileged_request_async(json!({"action":"docker-operation","operation":input.action,"target":input.target,"name":input.name,"image":input.image,"ports":input.ports,"env":input.env,"network":input.network,"restart":input.restart,"compose_file":input.compose_file,"context_path":input.context_path,"command":input.command,"confirmed":input.confirmed,"application_id":input.application_id,"memory_limit_mb":input.memory_limit_mb,"cpu_limit":input.cpu_limit,"internal":input.internal,"retention_days":input.retention_days,"protected_cache_mount_ids":protected_cache_mount_ids})).await?;
+    let helper_request = json!({"action":"docker-operation","operation":input.action,"target":input.target,"name":input.name,"image":input.image,"ports":input.ports,"env":input.env,"network":input.network,"restart":input.restart,"compose_file":input.compose_file,"context_path":input.context_path,"command":input.command,"confirmed":input.confirmed,"application_id":input.application_id,"memory_limit_mb":input.memory_limit_mb,"cpu_limit":input.cpu_limit,"internal":input.internal,"retention_days":input.retention_days,"protected_cache_mount_ids":protected_cache_mount_ids});
+    let result = if ["arg-build-cache-prune", "optimization-full"].contains(&input.action.as_str()) {
+        let _update_guard = UPDATE_OPERATION_GATE.write().await;
+        privileged_request_async(helper_request).await?
+    } else {
+        let _update_guard = UPDATE_OPERATION_GATE.read().await;
+        privileged_request_async(helper_request).await?
+    };
     if result["ok"] != true {
         return Err(error(
             StatusCode::BAD_GATEWAY,

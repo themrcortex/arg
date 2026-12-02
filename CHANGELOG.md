@@ -4,6 +4,7 @@
 
 ### Development
 - Begin the next development line after stable v0.7.10.
+- Fix compile errors in the Docker optimization lock handling and Docker published-port detection.
 
 
 ## v0.7.10 — 2026-12-02
