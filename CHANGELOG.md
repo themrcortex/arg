@@ -1,12 +1,16 @@
 # ARG Change Log
 
-## v0.7.10-dev.1 — 2026-12-02
+## v0.7.10 — 2026-12-02
 
-### Development
-- Add a one-click server optimization flow with a combined cleanup report, Cargo build-cache estimates, and update-safe ARG build-cache cleanup.
-- Keep Docker volumes and running containers out of full cleanup; retain configurable old-log cleanup and inactive S3 cache protections.
-- Treat an installation without a local source checkout as having no Cargo cache to clean.
-- Begin the next development line after stable v0.7.9.
+### Added
+- Add one-click server optimization with per-step results, estimated ARG Cargo cache usage, and individual cleanup controls.
+
+### Changed
+- Include Docker build cache, unused images, stopped containers, unused networks, inactive ARG S3 cache, old logs, downloaded APT packages, and Rust build artifacts in the cleanup options.
+- Preserve Docker volumes, running containers, active S3 mounts, ARG source, installed binaries, settings, and database during optimization; serialize Cargo cache removal with ARG updates.
+
+### Fixed
+- Treat installations without a local ARG source checkout as having no Cargo build cache to remove.
 
 ## v0.7.9 — 2026-12-02
 
