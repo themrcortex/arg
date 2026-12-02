@@ -1,5 +1,18 @@
 # ARG Change Log
 
+## v0.7.11 — 2026-12-02
+
+### Added
+- Add a historical Swap usage chart and administrator controls to resize or remove ARG-managed Swap files.
+- Show stable and development update targets side by side, including commit and architecture-specific release availability.
+
+### Improved
+- Redesign the update dialog to compare target versions, warn about downgrades, and explain prebuilt versus source installation.
+- Apply theme-aware colors to the update dialog, progress overlay, and shared dialog controls in both dark and light modes.
+
+### Fixed
+- Distinguish an unavailable GitHub release lookup from a confirmed missing artifact, and use source compilation as a safe fallback.
+
 ## v0.7.11-dev.1 — 2026-12-02
 
 ### Development
