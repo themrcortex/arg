@@ -3795,7 +3795,8 @@ fn docker_tcp_port_is_published(port: u16) -> bool {
     if !containers.status.success() {
         return false;
     }
-    let ids = String::from_utf8_lossy(&containers.stdout)
+    let container_ids = String::from_utf8_lossy(&containers.stdout);
+    let ids = container_ids
         .lines()
         .map(str::trim)
         .filter(|id| !id.is_empty())

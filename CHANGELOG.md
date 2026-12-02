@@ -11,6 +11,7 @@
 
 ### Fixed
 - Treat installations without a local ARG source checkout as having no Cargo build cache to remove.
+- Fix CI-detected compile errors in optimization lock handling and Docker published-port detection.
 
 ## v0.7.9 — 2026-12-02
 
