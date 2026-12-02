@@ -407,7 +407,28 @@ case "${1:-}" in
     [[ "$remote_rev" =~ ^[0-9a-f]{40}$ ]] || { echo "Could not reach GitHub to check ARG updates. Check DNS, HTTPS access, and the server clock, then retry." >&2; exit 4; }
     remote_version="$(curl --connect-timeout 2 --max-time 4 -fsSL "https://raw.githubusercontent.com/themrcortex/arg/$branch/Cargo.toml" 2>/dev/null | sed -n 's/^version[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1 || true)"
     [[ "$remote_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+([+-][A-Za-z0-9.-]+)?$ ]] || remote_version="unknown"
-    printf '%s %s %s\n' "$local_rev" "$remote_rev" "$remote_version"
+    release_target=""
+    case "$(uname -m)" in
+      x86_64) release_target="x86_64-unknown-linux-musl" ;;
+      aarch64|arm64) release_target="aarch64-unknown-linux-musl" ;;
+    esac
+    release_available="unknown"
+    if [[ -n "$release_target" && "$remote_version" != unknown ]]; then
+      release_response="$(curl --connect-timeout 2 --max-time 4 -sSL -w $'\n%{http_code}' -H 'Accept: application/vnd.github+json' "https://api.github.com/repos/themrcortex/arg/releases/tags/v${remote_version}" 2>/dev/null || true)"
+      release_status="${release_response##*$'\n'}"
+      release_assets="${release_response%$'\n'*}"
+      if [[ "$release_status" == "200" ]]; then
+        release_binary="arg-v${remote_version}-${release_target}"
+        if grep -Fq "\"name\": \"$release_binary\"" <<<"$release_assets" && grep -Fq "\"name\": \"${release_binary}.sha256\"" <<<"$release_assets"; then
+          release_available="true"
+        else
+          release_available="false"
+        fi
+      elif [[ "$release_status" == "404" ]]; then
+        release_available="false"
+      fi
+    fi
+    printf '%s %s %s %s %s\n' "$local_rev" "$remote_rev" "$remote_version" "$release_available" "${release_target:-unsupported}"
     ;;
   run)
     mode="${2:-complete}"

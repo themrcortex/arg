@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import {
   Activity,
+  AlertTriangle,
   ArrowLeft,
   ArrowDownLeft,
   ArrowRight,
@@ -92,7 +93,7 @@ type Heading = (props: { title: string; description: string; action?: ReactNode 
 type Common = { Heading: Heading; notify: (message: string) => void }
 type Sample = { at: number; time: string; rx: number; tx: number }
 type ResourceSample = { at: number; cpu: number; memory: number; disk: number }
-type StoredSample = { at: number; cpu: number; memory: number; disk: number; rx: number; tx: number; disk_read: number | null; disk_write: number | null; disk_used_bytes: number | null; disk_total_bytes: number | null }
+type StoredSample = { at: number; cpu: number; memory: number; disk: number; rx: number; tx: number; disk_read: number | null; disk_write: number | null; disk_used_bytes: number | null; disk_total_bytes: number | null; swap_used_percent: number | null }
 type HistoryRange = '5m' | '1h' | '24h' | '7d' | '30d' | 'custom'
 type DashboardWidget = 'resources' | 'history' | 'operations' | 'mesh'
 type DashboardPreferences = { version: 2; preset: 'minimal' | 'devops' | 'hosting' | 'fleet' | 'custom'; order: DashboardWidget[]; hidden: DashboardWidget[] }
@@ -171,6 +172,7 @@ function useDashboard(notify: (message: string) => void) {
   }, [refresh, refreshRequestEpoch])
   const history = samples.map((sample) => ({ at: sample.at, time: new Intl.DateTimeFormat('en-US', { timeZone, hour: '2-digit', minute: '2-digit' }).format(sample.at * 1000), rx: sample.rx, tx: sample.tx }))
   const resourceHistory = samples.map(({ at, cpu, memory, disk }) => ({ at, cpu, memory, disk }))
+  const swapHistory = samples.filter((sample) => sample.swap_used_percent != null).map((sample) => ({ at: sample.at, swap: sample.swap_used_percent! }))
   const diskCapacityHistory = samples.filter((sample) => sample.disk_total_bytes != null && sample.disk_total_bytes > 0).map((sample) => ({ at: sample.at, capacity: Math.min(100, sample.disk) }))
   const diskIoHistory = samples.filter((sample) => sample.disk_read != null && sample.disk_write != null).map((sample) => ({ at: sample.at, read: sample.disk_read!, write: sample.disk_write! }))
   function applyCustomRange() {
@@ -183,7 +185,7 @@ function useDashboard(notify: (message: string) => void) {
     setAppliedCustom({ from: Math.floor(from / 1000), to: Math.floor(to / 1000) })
     setRange('custom')
   }
-  return { data, history, resourceHistory, diskCapacityHistory, diskIoHistory, cpu: samples.at(-1)?.cpu ?? null, loading, refresh, range, setRange, customFrom, setCustomFrom, customTo, setCustomTo, applyCustomRange, historyEnabled, dashboardError, historyError }
+  return { data, history, resourceHistory, diskCapacityHistory, diskIoHistory, swapHistory, cpu: samples.at(-1)?.cpu ?? null, loading, refresh, range, setRange, customFrom, setCustomFrom, customTo, setCustomTo, applyCustomRange, historyEnabled, dashboardError, historyError }
 }
 
 function SectionCard({
@@ -341,7 +343,7 @@ function ArgChartPanel({ title, icon, children, description, className = '' }: {
 }
 
 export function DashboardPage({ notify, user, workspaceMode = 'single', onOpenWorkspace = () => {} }: Common & { user: User; workspaceMode?: 'single' | 'multi'; onOpenWorkspace?: (workspaceKey: string) => void }) {
-  const { data, history, resourceHistory, cpu, loading, refresh, range, setRange, customFrom, setCustomFrom, customTo, setCustomTo, applyCustomRange, historyEnabled, dashboardError, historyError } = useDashboard(notify)
+  const { data, history, resourceHistory, swapHistory, cpu, loading, refresh, range, setRange, customFrom, setCustomFrom, customTo, setCustomTo, applyCustomRange, historyEnabled, dashboardError, historyError } = useDashboard(notify)
   const [firewall, setFirewall] = useState<Firewall | null>(null)
   const [ruleCount, setRuleCount] = useState<number | null>(null)
   const [s3Summary, setS3Summary] = useState<{ connections: number; healthy_connections: number; contracts_due_soon: number; usage_bytes: number | null; quota_bytes: number | null } | null>(null)
@@ -424,6 +426,11 @@ export function DashboardPage({ notify, user, workspaceMode = 'single', onOpenWo
     <div className="arg-chart-grid grid gap-4 lg:grid-cols-2">
       <ArgChartPanel icon="metric-cpu" title="استفاده از پردازنده" description="درصد مصرف CPU در بازهٔ انتخاب‌شده"><TimeSeriesChart samples={resourceHistory} series={[{ key: 'cpu', label: 'پردازنده', color: 'var(--arg-viz-cpu)' }]} max={100} unit="%"/></ArgChartPanel>
       <ArgChartPanel icon="metric-memory" title="مصرف حافظه" description="درصد RAM استفاده‌شده در بازهٔ انتخاب‌شده"><TimeSeriesChart samples={resourceHistory} series={[{ key: 'memory', label: 'حافظه', color: 'var(--arg-viz-memory)' }]} max={100} unit="%"/></ArgChartPanel>
+      <ArgChartPanel icon="metric-memory" title="مصرف Swap" description="درصد Swap مصرف‌شده در بازهٔ انتخاب‌شده؛ اگر Swap فعال نباشد داده‌ای ثبت نمی‌شود.">
+        {data?.swap_total_kib === 0 && swapHistory.length === 0
+          ? <div className="flex h-[195px] items-center justify-center rounded-xl border border-dashed border-border bg-background p-6 text-center text-sm text-muted-foreground">در حال حاضر Swap فعالی روی سرور وجود ندارد.</div>
+          : <TimeSeriesChart samples={swapHistory} series={[{ key: 'swap', label: 'Swap مصرف‌شده', color: 'var(--arg-viz-memory)' }]} max={100} unit="%"/>}
+      </ArgChartPanel>
       <ArgChartPanel className="lg:col-span-2" icon="metric-network" title="ترافیک شبکه" description="نرخ دریافت و ارسال بر حسب بایت بر ثانیه"><TrafficChart history={history}/></ArgChartPanel>
     </div>
     </div>
@@ -448,8 +455,105 @@ function SystemFacts({ rows }: { rows: { label: string; value: string; detail?: 
   </dl>
 }
 
-export function SystemPage({ Heading, notify }: Common) {
-  const { data, resourceHistory, diskCapacityHistory, diskIoHistory, cpu, range, setRange, customFrom, setCustomFrom, customTo, setCustomTo, applyCustomRange, loading, refresh, historyEnabled } = useDashboard(notify)
+type SwapManagerStatus = {
+  managed_size_mib: number
+  managed_active: boolean
+  managed_path: string | null
+  active_managed_paths: string[]
+  system_swap_total_kib: number
+  system_swap_used_kib: number
+  disk_available_bytes: number | null
+}
+
+function SwapManagementSection({ canManage, notify }: { canManage: boolean; notify: (message: string) => void }) {
+  const [status, setStatus] = useState<SwapManagerStatus | null>(null)
+  const [size, setSize] = useState('1024')
+  const [loading, setLoading] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [errorMessage, setErrorMessage] = useState('')
+  const { confirm, confirmDialog } = useConfirmDialog()
+
+  const refresh = useCallback(async () => {
+    if (!canManage) return
+    setLoading(true)
+    setErrorMessage('')
+    try {
+      const current = await api<SwapManagerStatus>('system/swap')
+      setStatus(current)
+      setSize(String(current.managed_size_mib || 1024))
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'خواندن وضعیت Swap ناموفق بود.'
+      setStatus(null)
+      setErrorMessage(message)
+    } finally {
+      setLoading(false)
+    }
+  }, [canManage])
+
+  useEffect(() => { void refresh() }, [refresh])
+  const hasUntrackedActiveSwap = Boolean(status && status.active_managed_paths.some((path) => path !== status.managed_path))
+
+  async function applySize() {
+    const sizeMib = Number(size)
+    if (!Number.isInteger(sizeMib) || sizeMib < 0 || sizeMib > 16384 || (sizeMib !== 0 && sizeMib % 256 !== 0)) {
+      setErrorMessage('اندازه باید صفر یا مضربی از ۲۵۶ MiB و حداکثر ۱۶ GiB باشد.')
+      return
+    }
+    const confirmed = await confirm({
+      title: sizeMib === 0 ? 'غیرفعال‌کردن Swap مدیریت‌شده' : 'تغییر اندازهٔ Swap',
+      description: sizeMib === 0
+        ? 'فقط فایل Swap ساخته‌شده توسط ARG غیرفعال و حذف می‌شود. Swapهای پارتیشن یا فایل‌های دیگر دست‌نخورده می‌مانند.'
+        : `اندازهٔ Swap مدیریت‌شدهٔ ARG به ${formatNumber(sizeMib)} MiB تغییر می‌کند. برای ساخت فایل جدید، فضای دیسک موقتاً به اندازهٔ آن به‌علاوهٔ ۵۱۲ MiB فضای آزاد لازم است.`,
+      confirmLabel: 'اعمال تغییر',
+      phrase: 'SWAP',
+      destructive: true,
+    })
+    if (!confirmed) return
+    setBusy(true)
+    setErrorMessage('')
+    try {
+      const next = await api<SwapManagerStatus>('system/swap', {
+        method: 'PUT',
+        body: JSON.stringify({ size_mib: sizeMib, confirmed: true }),
+      })
+      setStatus(next)
+      setSize(String(next.managed_size_mib || 1024))
+      notify(sizeMib === 0 ? 'Swap مدیریت‌شدهٔ ARG حذف شد.' : `Swap مدیریت‌شده به ${formatNumber(sizeMib)} MiB تغییر کرد.`)
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'تغییر Swap ناموفق بود.'
+      setErrorMessage(message)
+      notify(message)
+      await refresh()
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const currentSize = Number(size) || 0
+  return <SectionCard title="مدیریت Swap" description="فقط فایل‌های Swap ساخته‌شده و ثبت‌شده توسط ARG مدیریت می‌شوند؛ Swapهای دیگر سرور تغییر نمی‌کنند." right={canManage ? <Button variant="outline" size="sm" onClick={() => void refresh()} disabled={loading || busy}><RefreshCw size={14} className={loading ? 'animate-spin' : ''}/>بازخوانی</Button> : undefined}>
+    {!canManage ? <Alert><ShieldCheck size={16}/><AlertDescription>تغییر اندازهٔ Swap فقط برای مدیر پنل فعال است.</AlertDescription></Alert> : <div className="space-y-4">
+      {errorMessage && <Alert className="border-destructive/30 bg-destructive/5"><AlertTriangle size={16} className="text-destructive"/><AlertDescription>{errorMessage}</AlertDescription></Alert>}
+      <div className="grid gap-3 sm:grid-cols-3">
+        <div className="rounded-xl border border-border/70 bg-background/50 p-3"><p className="text-[11px] text-muted-foreground">Swap کل سیستم</p><p className="mt-1 font-mono text-sm font-semibold" dir="ltr">{status ? formatBytes(status.system_swap_total_kib * 1024) : '—'}</p></div>
+        <div className="rounded-xl border border-border/70 bg-background/50 p-3"><p className="text-[11px] text-muted-foreground">Swap مصرف‌شده</p><p className="mt-1 font-mono text-sm font-semibold" dir="ltr">{status ? formatBytes(status.system_swap_used_kib * 1024) : '—'}</p></div>
+        <div className="rounded-xl border border-border/70 bg-background/50 p-3"><p className="text-[11px] text-muted-foreground">فایل تحت مدیریت ARG</p><p className="mt-1 font-mono text-sm font-semibold" dir="ltr">{status?.managed_size_mib ? `${formatNumber(status.managed_size_mib)} MiB${status.managed_active ? ' · فعال' : ' · غیرفعال'}` : 'وجود ندارد'}</p></div>
+      </div>
+      {hasUntrackedActiveSwap && <Alert className="border-destructive/30 bg-destructive/5"><AlertTriangle size={16} className="text-destructive"/><AlertDescription>یک فایل Swap با نام ARG فعال است اما در تنظیمات ثبت نشده؛ برای جلوگیری از خاموش‌کردن اشتباهی، ابتدا وضعیت سرور را بررسی کن.</AlertDescription></Alert>}
+      <div className="flex flex-wrap items-end gap-3">
+        <label className="grid gap-1.5 text-xs text-muted-foreground">اندازهٔ هدف (MiB)<Input type="number" inputMode="numeric" lang="en" dir="ltr" min={0} max={16384} step={256} value={size} onChange={(event) => setSize(event.target.value)} disabled={busy || loading} className="w-40 font-mono"/></label>
+        <Button type="button" variant="outline" size="sm" disabled={busy || loading || currentSize <= 0} onClick={() => setSize(String(Math.max(0, currentSize - 256)))}><ArrowDownLeft size={14}/>۲۵۶ MiB کم</Button>
+        <Button type="button" variant="outline" size="sm" disabled={busy || loading || currentSize >= 16384} onClick={() => setSize(String(Math.min(16384, currentSize + 256)))}><ArrowUpRight size={14}/>۲۵۶ MiB زیاد</Button>
+        <Button type="button" variant="outline" size="sm" disabled={busy || loading || currentSize === 0} onClick={() => setSize('0')}><Trash2 size={14}/>حذف Swap ARG</Button>
+        <Button type="button" onClick={() => void applySize()} disabled={busy || loading || !size || !status || hasUntrackedActiveSwap}>{busy ? <><RefreshCw size={14} className="animate-spin"/>در حال اعمال…</> : 'اعمال اندازه'}</Button>
+      </div>
+      <p className="text-[11px] leading-5 text-muted-foreground">اندازه باید صفر یا مضربی از ۲۵۶ MiB و حداکثر ۱۶ GiB باشد. برای هر تغییر، ARG ابتدا فایل جدید را آماده می‌کند و پیش از حذف فایل قبلی فعال‌بودن Swap جدید را بررسی می‌کند. فضای آزاد دیسک: {status?.disk_available_bytes == null ? 'نامشخص' : formatBytes(status.disk_available_bytes)}.</p>
+    </div>}
+    {confirmDialog}
+  </SectionCard>
+}
+
+export function SystemPage({ Heading, notify, user }: Common & { user: User }) {
+  const { data, resourceHistory, diskCapacityHistory, diskIoHistory, swapHistory, cpu, range, setRange, customFrom, setCustomFrom, customTo, setCustomTo, applyCustomRange, loading, refresh, historyEnabled } = useDashboard(notify)
   const totalMemory = (data?.memory_kib || 0) * 1024
   const availableMemory = (data?.available_kib || 0) * 1024
   const memoryPercent = totalMemory > 0 ? Math.max(0, Math.min(100, Math.round((1 - availableMemory / totalMemory) * 100))) : null
@@ -480,6 +584,11 @@ export function SystemPage({ Heading, notify }: Common) {
         </TabsList>
         <TabsContent value="trends" className="space-y-5">
           <SectionCard title="روند مصرف منابع" description="CPU، حافظه و ترافیک در بازهٔ زمانی انتخاب‌شده؛ داده‌ها توسط سرویس ARG ثبت می‌شوند." right={<TimeRangeFilter range={range} setRange={setRange} from={customFrom} setFrom={setCustomFrom} to={customTo} setTo={setCustomTo} applyCustom={applyCustomRange}/>}>{!historyEnabled && <HistoryPaused/>}<ResourceChart samples={resourceHistory}/></SectionCard>
+          <ArgChartPanel icon="metric-memory" title="مصرف Swap" description="درصد Swap مصرف‌شده در همان بازهٔ زمانی انتخاب‌شده. اگر سرور Swap فعال نداشته باشد، داده‌ای برای ثبت وجود ندارد.">
+            {data?.swap_total_kib === 0 && swapHistory.length === 0
+              ? <div className="flex h-[195px] items-center justify-center rounded-xl border border-dashed border-border bg-background p-6 text-center text-sm text-muted-foreground">در حال حاضر Swap فعالی روی سرور وجود ندارد.</div>
+              : <TimeSeriesChart samples={swapHistory} series={[{ key: 'swap', label: 'Swap مصرف‌شده', color: 'var(--arg-viz-memory)' }]} max={100} unit="%"/>}
+          </ArgChartPanel>
         </TabsContent>
         <TabsContent value="storage" className="space-y-5">
           <div className="grid gap-4 xl:grid-cols-2"><ArgChartPanel icon="metric-disk" title="مصرف دیسک ریشه" description="درصد فضای استفاده‌شده از Mount Point ریشهٔ سرور."><TimeSeriesChart samples={diskCapacityHistory} series={[{ key: 'capacity', label: 'مصرف فضای ریشه', color: 'var(--arg-viz-memory)' }]} max={100} unit="%"/></ArgChartPanel><ArgChartPanel icon="metric-disk" title="سرعت خواندن و نوشتن" description="نرخ I/O دیسک ریشه بر حسب بایت در ثانیه؛ مقدار صفر یعنی در آن نمونه فعالیتی ثبت نشده است."><TimeSeriesChart samples={diskIoHistory} series={[{ key: 'read', label: 'خواندن', color: 'var(--arg-viz-rx)' }, { key: 'write', label: 'نوشتن', color: 'var(--arg-viz-memory)' }]} max={Math.max(1024, ...diskIoHistory.flatMap((sample) => [sample.read, sample.write])) * 1.12} unit="bytes"/></ArgChartPanel></div>
@@ -526,6 +635,7 @@ export function SystemPage({ Heading, notify }: Common) {
               ]}/>
             </SectionCard>
           </div>
+          <SwapManagementSection canManage={user.role === 'admin'} notify={notify}/>
         </TabsContent>
       </Tabs>
     </>}
@@ -560,7 +670,7 @@ function ResourceChart({ samples }: { samples: ResourceSample[] }) {
 }
 
 type ChartSeries = { key: string; label: string; color: string }
-type ChartSample = ResourceSample | Sample | { at: number; capacity: number } | { at: number; read: number; write: number }
+type ChartSample = ResourceSample | Sample | { at: number; capacity: number } | { at: number; read: number; write: number } | { at: number; swap: number }
 function TimeSeriesChart({ samples, series, max, unit }: { samples: ChartSample[]; series: ChartSeries[]; max: number; unit: string }) {
   const timeZone = usePanelTimeZone()
   const [hover, setHover] = useState<number | null>(null)

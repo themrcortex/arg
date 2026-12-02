@@ -28,6 +28,7 @@ pub(super) fn router(state: AppState) -> Router {
             post(authorize_root_terminal),
         )
         .route("/api/dashboard", get(dashboard))
+        .route("/api/system/swap", get(get_swap_status).put(set_swap_size))
         .route("/api/storage/volumes", get(storage_volumes))
         .route("/api/maintenance/system", get(maintenance::system_info))
         .route(

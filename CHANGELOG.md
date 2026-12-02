@@ -6,6 +6,14 @@
 - Begin the next development line after stable v0.7.10.
 - Fix compile errors in the Docker optimization lock handling and Docker published-port detection.
 
+### Added
+- Add a historical Swap usage chart and admin controls to increase, decrease, or remove ARG-managed Swap files without changing other swap devices.
+- Show available `main` and `development` versions side by side in the update dialog, including the target commit and host-specific prebuilt release availability.
+
+### Improved
+- Redesign the update dialog to compare installed and target versions, identify older targets, and explain release versus source-build choices.
+- Use ARG theme tokens throughout update dialogs and progress overlays for readable dark and light themes.
+
 
 ## v0.7.10 — 2026-12-02
 

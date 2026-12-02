@@ -8,8 +8,11 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronLeft,
+  Code2,
+  Download,
   Eye,
   EyeOff,
+  GitBranch,
   Github,
   LifeBuoy,
   Menu,
@@ -82,6 +85,8 @@ const notifyUser = (message: string) => {
 type AlertThresholds = { cpu: number; memory: number; disk: number }
 type ResourceAlert = { key: string; label: string; value: number; threshold: number; critical: boolean }
 type UpdateProgress = { updating: boolean; started_at: number | null; instance: string; job_id?: string | null; state?: 'idle' | 'running' | 'succeeded' | 'failed' | 'cancelled'; phase?: string; operation?: 'update' | 'rollback'; branch?: 'main' | 'development' | ''; build_mode?: 'fast' | 'complete' | ''; strategy?: 'release' | 'source'; message?: string }
+type UpdateBranch = 'main' | 'development'
+type UpdateInfo = { status: 'available' | 'current' | 'unavailable'; local?: string; remote?: string; local_version?: string; remote_version?: string; error?: string; instance?: string; branch?: UpdateBranch; release_available?: boolean | null; release_target?: string }
 type UpdateStage = 1 | 2 | 3 | 4 | 5
 const updateStageFor = (phase?: string): UpdateStage => {
   switch (phase) {
@@ -425,37 +430,80 @@ function UpdateLogDetails({ active = false }: { active?: boolean }) {
     if (viewport) viewport.scrollTo({ top: viewport.scrollHeight, behavior: 'smooth' })
   }
   return <div className="rounded-xl border border-border bg-card/70 p-3 shadow-sm">
-    <Button type="button" variant="outline" size="sm" className="w-full justify-between rounded-lg border-border bg-background/70 text-foreground transition-colors hover:border-primary/40 hover:bg-secondary/70" aria-expanded={open} onClick={() => { if (!open) { followTail.current = true; setFollowing(true) }; setOpen((value) => !value) }}><span className="flex items-center gap-2"><span className="grid h-6 w-6 place-items-center rounded-md border border-primary/15 bg-primary/10 text-primary"><Activity size={13}/></span>{open ? 'بستن جزئیات فرایند' : 'مشاهدهٔ جزئیات فرایند'}</span><span className="flex items-center gap-2 text-muted-foreground">{active && <i className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400"/>}{loading && <RefreshCw size={13} className="animate-spin"/>}<ChevronDown size={15} className={cn('transition-transform duration-300', open && 'rotate-180')}/></span></Button>
-    {open && <div className="mt-3 rounded-lg border border-border/80 bg-background/55 p-2.5"><div className="mb-2 flex min-h-7 items-center justify-between gap-3 px-1 text-xs text-muted-foreground"><span>{active ? 'گزارش زندهٔ به‌روزرسانی' : 'گزارش آخرین به‌روزرسانی'}</span>{!following ? <Button type="button" variant="ghost" size="sm" onClick={jumpToLatest} className="h-7 gap-1.5 rounded-md px-2 text-[11px] text-primary hover:bg-primary/10 hover:text-primary"><ArrowDownToLine size={13}/>رفتن به آخرین گزارش</Button> : <span className="flex items-center gap-1.5 font-mono text-[10px] text-primary/80" dir="ltr">{active && <i className="h-1.5 w-1.5 animate-pulse rounded-full bg-primary"/>}FOLLOWING</span>}</div>{error ? <p className="rounded-lg border border-rose-400/20 bg-rose-400/[.06] p-3 text-xs text-rose-200">{error}</p> : <pre ref={logViewport} onScroll={(event) => { const node = event.currentTarget; const atTail = node.scrollHeight - node.scrollTop - node.clientHeight < 28; followTail.current = atTail; setFollowing(atTail) }} className="max-h-[min(42vh,360px)] min-h-24 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-border bg-[#111820] p-3 text-left font-mono text-[11px] leading-5 text-foreground/80 shadow-inner" dir="ltr">{logs || (loading ? 'در حال دریافت گزارش…' : 'هنوز گزارشی ثبت نشده است.')}</pre>}</div>}
+    <Button type="button" variant="outline" size="sm" className="w-full justify-between rounded-lg border-border bg-background/70 text-foreground transition-colors hover:border-primary/40 hover:bg-secondary/70" aria-expanded={open} onClick={() => { if (!open) { followTail.current = true; setFollowing(true) }; setOpen((value) => !value) }}><span className="flex items-center gap-2"><span className="grid h-6 w-6 place-items-center rounded-md border border-primary/15 bg-primary/10 text-primary"><Activity size={13}/></span>{open ? 'بستن جزئیات فرایند' : 'مشاهدهٔ جزئیات فرایند'}</span><span className="flex items-center gap-2 text-muted-foreground">{active && <i className="h-1.5 w-1.5 animate-pulse rounded-full" style={{ backgroundColor: 'var(--arg-success)' }}/>}{loading && <RefreshCw size={13} className="animate-spin"/>}<ChevronDown size={15} className={cn('transition-transform duration-300', open && 'rotate-180')}/></span></Button>
+    {open && <div className="mt-3 rounded-lg border border-border/80 bg-background/55 p-2.5"><div className="mb-2 flex min-h-7 items-center justify-between gap-3 px-1 text-xs text-muted-foreground"><span>{active ? 'گزارش زندهٔ به‌روزرسانی' : 'گزارش آخرین به‌روزرسانی'}</span>{!following ? <Button type="button" variant="ghost" size="sm" onClick={jumpToLatest} className="h-7 gap-1.5 rounded-md px-2 text-[11px] text-primary hover:bg-primary/10 hover:text-primary"><ArrowDownToLine size={13}/>رفتن به آخرین گزارش</Button> : <span className="flex items-center gap-1.5 font-mono text-[10px] text-primary/80" dir="ltr">{active && <i className="h-1.5 w-1.5 animate-pulse rounded-full bg-primary"/>}FOLLOWING</span>}</div>{error ? <p className="arg-status-danger rounded-lg border p-3 text-xs">{error}</p> : <pre ref={logViewport} onScroll={(event) => { const node = event.currentTarget; const atTail = node.scrollHeight - node.scrollTop - node.clientHeight < 28; followTail.current = atTail; setFollowing(atTail) }} className="max-h-[min(42vh,360px)] min-h-24 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-border bg-secondary/70 p-3 text-left font-mono text-[11px] leading-5 text-foreground shadow-inner" dir="ltr">{logs || (loading ? 'در حال دریافت گزارش…' : 'هنوز گزارشی ثبت نشده است.')}</pre>}</div>}
   </div>
 }
 
-function UpdateBranchSelector({ branch, onChange }: { branch: 'main' | 'development'; onChange: (branch: 'main' | 'development') => void }) {
-  return <section className="space-y-2 rounded-xl border border-border bg-background/35 p-3" aria-label="شاخهٔ دریافت به‌روزرسانی"><p className="text-xs font-semibold">شاخهٔ دریافت نسخه</p><div className="grid gap-2 sm:grid-cols-2"><button type="button" aria-pressed={branch === 'main'} onClick={() => onChange('main')} className={`rounded-lg border p-3 text-right transition-colors ${branch === 'main' ? 'border-primary/45 bg-primary/[.07]' : 'border-border hover:bg-secondary/50'}`}><span className="flex items-center justify-between gap-2"><span className="font-mono text-xs font-bold" dir="ltr">main</span><span className="text-[10px] text-emerald-300">پایدار · پیشنهادی</span></span><span className="mt-1 block text-[10px] leading-5 text-muted-foreground">نسخه‌های بررسی‌شده و مناسب استفادهٔ روزمره.</span></button><button type="button" aria-pressed={branch === 'development'} onClick={() => onChange('development')} className={`rounded-lg border p-3 text-right transition-colors ${branch === 'development' ? 'border-primary/45 bg-primary/[.07]' : 'border-border hover:bg-secondary/50'}`}><span className="flex items-center justify-between gap-2"><span className="font-mono text-xs font-bold" dir="ltr">development</span><span className="text-[10px] text-amber-300">آزمایشی</span></span><span className="mt-1 block text-[10px] leading-5 text-muted-foreground">تغییرات در حال توسعه؛ ممکن است ناپایدار یا منتشرنشده باشند.</span></button></div><p className="text-[10px] leading-5 text-muted-foreground">انتخاب شاخه، بررسی نسخه و منبع build را با هم تغییر می‌دهد. شاخهٔ انتخابی ذخیره می‌شود.</p></section>
+function compareUpdateVersions(installed?: string, target?: string): 'newer' | 'older' | 'same' | null {
+  const parse = (value?: string) => {
+    const match = value?.match(/^(\d+)\.(\d+)\.(\d+)(?:-dev\.(\d+))?$/)
+    return match ? [Number(match[1]), Number(match[2]), Number(match[3]), match[4] === undefined ? 1 : 0, Number(match[4] || 0)] : null
+  }
+  const current = parse(installed)
+  const next = parse(target)
+  if (!current || !next) return null
+  for (let index = 0; index < current.length; index += 1) {
+    if (next[index] !== current[index]) return next[index] > current[index] ? 'newer' : 'older'
+  }
+  return 'same'
 }
 
-function UpdateMethodSelector({ strategy, onStrategyChange, buildMode, onBuildModeChange }: {
+function UpdateBranchSelector({ branch, channels, checking, canChange, onChange }: {
+  branch: UpdateBranch
+  channels: Record<UpdateBranch, UpdateInfo | null>
+  checking: boolean
+  canChange: boolean
+  onChange: (branch: UpdateBranch) => void
+}) {
+  const options: { id: UpdateBranch; label: string; caption: string; badge: 'success' | 'warning' }[] = [
+    { id: 'main', label: 'main', caption: 'شاخهٔ پایدار و پیشنهادی برای سرورهای عملیاتی', badge: 'success' },
+    { id: 'development', label: 'development', caption: 'نسخهٔ پیش‌انتشار؛ ممکن است تغییر کند یا ناپایدار باشد', badge: 'warning' },
+  ]
+  return <section className="space-y-3" aria-label="نسخه‌ها و شاخه‌های قابل نصب">
+    <div className="flex flex-wrap items-end justify-between gap-2"><div><h3 className="text-sm font-bold">نسخه‌های در دسترس</h3><p className="mt-1 text-[11px] text-muted-foreground">آخرین نسخهٔ هر شاخه و امکان دریافت فایل آماده برای همین سرور</p></div>{checking && <span role="status" className="inline-flex items-center gap-1.5 text-[11px] text-muted-foreground"><RefreshCw size={13} className="animate-spin"/>در حال بررسی نسخه‌ها</span>}</div>
+    <div className="grid gap-3 md:grid-cols-2">
+      {options.map((option) => {
+        const info = channels[option.id]
+        const selected = branch === option.id
+        const direction = compareUpdateVersions(info?.local_version, info?.remote_version)
+        const statusLabel = !info ? 'در انتظار بررسی' : info.status === 'unavailable' ? 'بررسی ناموفق' : info.status === 'current' ? 'همین نسخه نصب است' : direction === 'older' ? 'نسخهٔ قدیمی‌تر' : direction === 'same' ? 'build متفاوت' : 'نسخهٔ جدید'
+        const statusVariant = !info || info.status === 'unavailable' ? 'outline' : info.status === 'current' ? 'success' : direction === 'older' ? 'warning' : 'info'
+        return <button key={option.id} type="button" aria-pressed={selected} disabled={!canChange || checking} onClick={() => onChange(option.id)} className={cn('min-w-0 rounded-2xl border p-4 text-start transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default', selected ? 'border-primary/55 bg-primary/[.06] shadow-[inset_0_0_0_1px_hsl(var(--primary)/.12)]' : 'border-border bg-card/60 hover:bg-accent/50')}>
+          <div className="flex items-start justify-between gap-3"><div className="flex min-w-0 items-center gap-2.5"><span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl border border-primary/20 bg-primary/10 text-primary"><GitBranch size={16}/></span><div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><span className="font-mono text-sm font-bold" dir="ltr">{option.label}</span><Badge variant={option.badge} size="sm">{option.id === 'main' ? 'پایدار' : 'پیش‌انتشار'}</Badge></div><p className="mt-1 text-[10px] leading-4 text-muted-foreground">{option.caption}</p></div></div><span className={cn('mt-1 h-4 w-4 shrink-0 rounded-full border', selected ? 'border-[5px] border-primary' : 'border-border')}/></div>
+          <div className="mt-4 flex min-w-0 items-end justify-between gap-2 border-t border-border/70 pt-3"><div className="min-w-0"><p className="text-[10px] text-muted-foreground">نسخهٔ مقصد</p><p className="mt-1 truncate font-mono text-lg font-bold text-foreground" dir="ltr">{info?.remote_version ? `v${info.remote_version}` : !info ? 'در حال بررسی' : 'نامشخص'}</p></div><Badge variant={statusVariant} size="sm">{statusLabel}</Badge></div>
+          <div className="mt-2 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-[10px] text-muted-foreground"><span className="truncate">{info?.remote ? `Commit ${info.remote}` : info?.error || 'شناسهٔ نسخه هنوز دریافت نشده است'}</span>{info?.status === 'available' && <span className="inline-flex items-center gap-1"><Code2 size={11}/>قابل کامپایل از سورس</span>}<span className="inline-flex items-center gap-1"><Download size={11}/>{info?.release_available === true ? `فایل آماده · ${info.release_target || 'معماری این سرور'}` : info?.release_available === false ? 'فایل آماده منتشر نشده' : 'وضعیت فایل آماده بررسی نشد'}</span></div>
+          {info?.status === 'available' && direction === 'older' && <p className="arg-status-warning mt-2 rounded-lg border px-2.5 py-2 text-[10px] leading-5">این مقصد از نسخهٔ نصب‌شده قدیمی‌تر است و با نصب آن، پنل به نسخهٔ قبلی برمی‌گردد.</p>}
+        </button>
+      })}
+    </div>
+  </section>
+}
+
+function UpdateMethodSelector({ strategy, onStrategyChange, buildMode, onBuildModeChange, releaseAvailable, releaseTarget }: {
   strategy: 'release' | 'source'
   onStrategyChange: (strategy: 'release' | 'source') => void
   buildMode: 'fast' | 'complete'
   onBuildModeChange: (mode: 'fast' | 'complete') => void
+  releaseAvailable: boolean | null | undefined
+  releaseTarget?: string
 }) {
-  const card = (selected: boolean) => `rounded-lg border p-3 text-right transition-colors ${selected ? 'border-primary/45 bg-primary/[.07]' : 'border-border hover:bg-secondary/50'}`
-  return <section className="space-y-2 rounded-xl border border-border bg-background/35 p-3" aria-label="روش دریافت به‌روزرسانی">
-    <p className="text-xs font-semibold">روش به‌روزرسانی</p>
+  const card = (selected: boolean, disabled = false) => cn('rounded-xl border p-3.5 text-start transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-55', selected ? 'border-primary/50 bg-primary/[.06]' : 'border-border bg-card/50 hover:bg-accent/50', disabled && 'hover:bg-card/50')
+  return <section className="space-y-3 rounded-2xl border border-border bg-background/35 p-4" aria-label="روش دریافت به‌روزرسانی">
+    <div><h3 className="text-sm font-bold">روش نصب</h3><p className="mt-1 text-[11px] text-muted-foreground">فایل آماده فقط وقتی فعال است که برای این نسخه و معماری منتشر شده باشد.</p></div>
     <div className="grid gap-2 sm:grid-cols-2">
-      <button type="button" aria-pressed={strategy === 'release'} onClick={() => onStrategyChange('release')} className={card(strategy === 'release')}>
-        <span className="flex items-center justify-between gap-2"><span className="text-xs font-semibold">دریافت نسخهٔ آماده · پیشنهادی</span><span className="rounded-full bg-emerald-400/10 px-2 py-0.5 text-[9px] text-emerald-200">Release</span></span>
-        <span className="mt-1 block text-[10px] leading-5 text-muted-foreground">باینری نسخهٔ انتخاب‌شده و معماری سرور را از GitHub می‌گیرد، SHA-256 را بررسی می‌کند و نصب اتمیک انجام می‌دهد. نیازی به کامپایل، CPU یا فضای Build نیست.</span>
+      <button type="button" aria-pressed={strategy === 'release'} disabled={!releaseAvailable} onClick={() => onStrategyChange('release')} className={card(strategy === 'release', !releaseAvailable)}>
+        <span className="flex items-center justify-between gap-2"><span className="inline-flex items-center gap-2 text-xs font-semibold"><Download size={15} className="text-primary"/>فایل آماده</span><Badge variant={releaseAvailable === true ? 'success' : releaseAvailable === false ? 'outline' : 'warning'} size="sm">{releaseAvailable === true ? 'آمادهٔ نصب' : releaseAvailable === false ? 'منتشر نشده' : 'وضعیت نامشخص'}</Badge></span>
+        <span className="mt-2 block text-[10px] leading-5 text-muted-foreground">{releaseAvailable === true ? `باینری ${releaseTarget || 'متناسب با سرور'} را می‌گیرد، checksum را بررسی و اتمیک نصب می‌کند؛ بدون مصرف منابع کامپایل.` : releaseAvailable === false ? `برای نسخهٔ انتخاب‌شده فایل آمادهٔ ${releaseTarget || 'این معماری'} وجود ندارد؛ این روش تا انتشار Release غیرفعال است.` : 'وضعیت فایل آماده از گیت‌هاب تأیید نشد؛ برای نصب قابل اتکا، کامپایل از سورس در دسترس است.'}</span>
       </button>
       <button type="button" aria-pressed={strategy === 'source'} onClick={() => onStrategyChange('source')} className={card(strategy === 'source')}>
-        <span className="flex items-center justify-between gap-2"><span className="text-xs font-semibold">کامپایل روی همین سرور</span><span className="rounded-full bg-amber-300/10 px-2 py-0.5 text-[9px] text-amber-100">Source</span></span>
-        <span className="mt-1 block text-[10px] leading-5 text-muted-foreground">در صورت نبود Release یا برای ساخت محلی استفاده کن. کامپایل می‌تواند چند دقیقه طول بکشد و CPU، RAM و فضای دیسک مصرف می‌کند.</span>
+        <span className="flex items-center justify-between gap-2"><span className="inline-flex items-center gap-2 text-xs font-semibold"><Code2 size={15} className="text-primary"/>کامپایل روی سرور</span><Badge variant="info" size="sm">Source</Badge></span>
+        <span className="mt-2 block text-[10px] leading-5 text-muted-foreground">از منبع همان شاخه می‌سازد؛ در صورت نبود فایل آماده هم قابل استفاده است. CPU، حافظه و فضای Build مصرف می‌شود.</span>
       </button>
     </div>
-    {strategy === 'source' && <div className="space-y-2 border-t border-border/70 pt-3"><p className="text-[11px] font-medium">حافظهٔ کامپایل</p><div className="grid gap-2 sm:grid-cols-2">
-      <button type="button" aria-pressed={buildMode === 'fast'} onClick={() => onBuildModeChange('fast')} className={card(buildMode === 'fast')}><span className="block text-xs font-semibold">آپدیت سریع</span><span className="mt-1 block text-[10px] leading-5 text-muted-foreground">Cache وابستگی‌ها را نگه می‌دارد؛ حدود 1.5 GB از دیسک برای فایل‌های Build می‌ماند و ساخت‌های بعدی معمولاً سریع‌ترند.</span></button>
-      <button type="button" aria-pressed={buildMode === 'complete'} onClick={() => onBuildModeChange('complete')} className={card(buildMode === 'complete')}><span className="block text-xs font-semibold">آپدیت کامل · پاک‌سازی Cache</span><span className="mt-1 block text-[10px] leading-5 text-muted-foreground">Cache قبلی و جدید را پاک می‌کند تا فضای دیسک آزاد بماند؛ هر به‌روزرسانی طولانی‌تر است.</span></button>
+    {strategy === 'source' && <div className="space-y-2 border-t border-border/70 pt-3"><p className="text-[11px] font-semibold">سیاست فضای کامپایل</p><div className="grid gap-2 sm:grid-cols-2">
+      <button type="button" aria-pressed={buildMode === 'fast'} onClick={() => onBuildModeChange('fast')} className={card(buildMode === 'fast')}><span className="block text-xs font-semibold">سریع‌تر · نگه‌داری Cache</span><span className="mt-1 block text-[10px] leading-5 text-muted-foreground">فایل‌های ساخت را برای دفعات بعد نگه می‌دارد؛ فضای دیسک بیشتری مصرف می‌شود.</span></button>
+      <button type="button" aria-pressed={buildMode === 'complete'} onClick={() => onBuildModeChange('complete')} className={card(buildMode === 'complete')}><span className="block text-xs font-semibold">پاک‌سازی Cache پس از ساخت</span><span className="mt-1 block text-[10px] leading-5 text-muted-foreground">پس از پایان، فایل‌های کامپایل را حذف می‌کند تا فضا آزاد بماند؛ ساخت بعدی طولانی‌تر است.</span></button>
     </div></div>}
   </section>
 }
@@ -486,10 +534,11 @@ function UpdateActionConfirmation({ action, busy, onCancel, onConfirm }: {
   </Dialog>
 }
 
-function UpdateDialog({ open, onOpenChange, update, checking, updating, finished, refreshing, failure, canInstall, changelog, buildMode, onBuildModeChange, strategy, onStrategyChange, updateBranch, onUpdateBranchChange, onCheck, onInstall, onRollback, rollingBack, onForceRefresh }: {
+function UpdateDialog({ open, onOpenChange, update, channels, checking, updating, finished, refreshing, failure, canInstall, changelog, buildMode, onBuildModeChange, strategy, onStrategyChange, updateBranch, onUpdateBranchChange, onCheck, onInstall, onRollback, rollingBack, onForceRefresh }: {
   open: boolean
   onOpenChange: (open: boolean) => void
-  update: { status: 'available' | 'current' | 'unavailable'; local?: string; remote?: string; local_version?: string; remote_version?: string; error?: string }
+  update: UpdateInfo
+  channels: Record<UpdateBranch, UpdateInfo | null>
   checking: boolean
   updating: boolean
   finished: boolean
@@ -510,18 +559,46 @@ function UpdateDialog({ open, onOpenChange, update, checking, updating, finished
   onForceRefresh: () => void
 }) {
   const [refreshingPanel, setRefreshingPanel] = useState(false)
+  const selected = channels[updateBranch] || update
+  const direction = compareUpdateVersions(selected.local_version || update.local_version, selected.remote_version)
+  const releaseAvailability = selected.release_available
+  const releaseAvailable = releaseAvailability === true
+  const installStrategy = releaseAvailable ? strategy : 'source'
+  const targetSummary = selected.status === 'unavailable'
+    ? 'اطلاعات نسخهٔ مقصد در دسترس نیست.'
+    : selected.status === 'current'
+      ? 'همین نسخه روی سرور نصب است.'
+      : direction === 'older'
+        ? 'این مقصد از نسخهٔ فعلی قدیمی‌تر است؛ نصب آن نسخهٔ پنل را پایین می‌آورد.'
+        : direction === 'same'
+          ? 'شماره نسخه برابر است، اما کد شاخه تفاوت دارد.'
+          : 'نسخهٔ مقصد از شاخهٔ انتخاب‌شده قابل نصب است.'
   function refreshPanelManually() {
     setRefreshingPanel(true)
     onForceRefresh()
     window.setTimeout(() => setRefreshingPanel(false), 1800)
   }
-  return <Dialog open={open} onOpenChange={onOpenChange}><DialogContent className="max-h-[85vh] overflow-y-auto"><DialogHeader><DialogTitle>{failure ? 'به‌روزرسانی ناموفق بود' : finished ? 'به‌روزرسانی کامل شد' : 'به‌روزرسانی ARG'}</DialogTitle><DialogDescription>{failure ? 'نصب نسخه کامل نشد. گزارش زنده یا آخرین گزارش را برای جزئیات باز کن.' : finished ? 'نسخهٔ تازه بارگذاری شده است. تغییرات این نسخه:' : 'نسخهٔ نصب‌شده را با آخرین نسخهٔ GitHub بررسی کن.'}</DialogDescription></DialogHeader>
-    {failure ? <div className="space-y-4">{canInstall && <><UpdateBranchSelector branch={updateBranch} onChange={onUpdateBranchChange}/><UpdateMethodSelector strategy={strategy} onStrategyChange={onStrategyChange} buildMode={buildMode} onBuildModeChange={onBuildModeChange}/></>}<div role="alert" className="rounded-xl border border-rose-400/25 bg-rose-400/[.07] p-4 text-sm text-rose-100"><div className="mb-1 flex items-center gap-2 font-semibold"><X size={17}/>به‌روزرسانی انجام نشد</div><p className="leading-6">{failure}</p></div><UpdateLogDetails/><div className="flex flex-wrap justify-end gap-2"><Button variant="outline" disabled={checking || updating || rollingBack} onClick={onCheck}><RefreshCw size={15} className={checking ? 'animate-spin' : ''}/>بررسی دوباره</Button>{canInstall && <Button type="button" variant="outline" disabled={updating || rollingBack} onClick={onRollback}><RotateCw size={15} className={rollingBack ? 'animate-spin' : ''}/>{rollingBack ? 'در حال بازگشت…' : 'بازگشت به نسخهٔ قبل'}</Button>}{canInstall && update.status === 'available' && <Button disabled={checking || updating} onClick={() => onInstall(buildMode, strategy)}>تلاش دوباره برای نصب</Button>}<Button variant="ghost" onClick={() => onOpenChange(false)}>بستن</Button></div></div> : finished ? <div className="space-y-4"><div className="flex items-center gap-2 rounded-xl border border-emerald-400/20 bg-emerald-400/[.07] p-3 text-sm text-emerald-200"><CheckCircle2 size={18}/>{refreshing ? 'در حال تازه‌سازی پنل…' : 'به‌روزرسانی کامل شد و نسخهٔ تازه بارگذاری شد.'}</div><p className="text-xs leading-6 text-muted-foreground">تغییرات زیر مربوط به نسخهٔ تازه‌بارگذاری‌شده است. برای بارگذاری دوباره در صورت نیاز از دکمهٔ رفرش استفاده کن.</p><div className="max-h-[42vh] overflow-y-auto rounded-xl border border-border bg-background p-4"><ChangelogView content={changelog}/></div><UpdateLogDetails/><div className="grid gap-2 sm:grid-cols-3"><Button onClick={refreshPanelManually} aria-busy={refreshingPanel}><RefreshCw size={15} className={refreshingPanel ? 'animate-spin' : ''}/>{refreshingPanel ? 'در حال پاک‌سازی و رفرش…' : 'رفرش کامل صفحه'}</Button>{canInstall && <Button type="button" variant="outline" disabled={rollingBack} onClick={onRollback}><RotateCw size={15} className={rollingBack ? 'animate-spin' : ''}/>{rollingBack ? 'در حال بازگشت…' : 'بازگشت به نسخهٔ قبل'}</Button>}<Button variant="outline" onClick={() => onOpenChange(false)}>متوجه شدم</Button></div></div> : <div className="space-y-4">
-      {canInstall && <UpdateBranchSelector branch={updateBranch} onChange={onUpdateBranchChange}/>}
-      <div className="grid grid-cols-2 gap-3"><div className="rounded-xl border border-border bg-secondary/35 p-4"><div className="text-xs text-muted-foreground">نسخهٔ نصب‌شده</div><div className="mt-2 truncate font-mono text-2xl font-bold tracking-tight text-foreground sm:text-3xl" dir="ltr">{update.local_version ? `v${update.local_version}` : '—'}</div><div className="mt-2 truncate font-mono text-[10px] text-muted-foreground" dir="ltr">COMMIT {update.local || '—'}</div></div><div className="rounded-xl border border-border bg-secondary/35 p-4"><div className="text-xs text-muted-foreground">آخرین نسخه</div><div className="mt-2 truncate font-mono text-2xl font-bold tracking-tight text-foreground sm:text-3xl" dir="ltr">{update.remote_version ? `v${update.remote_version}` : '—'}</div><div className="mt-2 truncate font-mono text-[10px] text-muted-foreground" dir="ltr">COMMIT {update.remote || '—'} · {updateBranch}</div></div></div>
-      {checking ? <div role="status" className="flex items-center gap-2 rounded-xl border border-border p-4 text-sm text-muted-foreground"><RefreshCw size={16} className="animate-spin text-primary"/>در حال بررسی نسخهٔ GitHub…</div> : update.status === 'available' ? <div className="rounded-xl border border-amber-400/25 bg-amber-400/[.06] p-4 text-sm text-amber-100">نسخهٔ جدید {update.remote_version ? `v${update.remote_version}` : update.remote} آمادهٔ نصب است.</div> : update.status === 'current' ? <div className="rounded-xl border border-emerald-400/20 bg-emerald-400/[.06] p-4 text-sm text-emerald-200">پنل به‌روز است.</div> : <div className="rounded-xl border border-rose-400/20 bg-rose-400/[.06] p-4 text-sm text-rose-200">{update.error || 'بررسی نسخه انجام نشد. اتصال سرور و دسترسی helper را بررسی کن.'}</div>}
-      {update.status === 'available' && canInstall && <UpdateMethodSelector strategy={strategy} onStrategyChange={onStrategyChange} buildMode={buildMode} onBuildModeChange={onBuildModeChange}/>}
-      <UpdateLogDetails/><div className="flex flex-wrap justify-end gap-2"><Button type="button" variant="outline" disabled={updating || rollingBack || !canInstall} onClick={onRollback}><RotateCw size={15} className={rollingBack ? 'animate-spin' : ''}/>{rollingBack ? 'در حال بازگشت…' : 'بازگشت به نسخهٔ قبل'}</Button><Button variant="outline" disabled={checking || updating || rollingBack} onClick={onCheck}><RefreshCw size={15} className={checking ? 'animate-spin' : ''}/>بررسی دوباره</Button>{canInstall && update.status === 'available' && <Button disabled={checking || updating} onClick={() => onInstall(buildMode, strategy)}>نصب نسخهٔ جدید</Button>}</div>
+  return <Dialog open={open} onOpenChange={onOpenChange}><DialogContent className="max-w-4xl">
+    <DialogHeader>
+      <div className="flex items-start gap-3"><span className="grid h-11 w-11 shrink-0 place-items-center rounded-2xl border border-primary/25 bg-primary/10 text-primary"><RefreshCw size={20}/></span><div className="min-w-0"><Badge variant="info" size="sm">مرکز به‌روزرسانی ARG</Badge><DialogTitle className="mt-2 text-xl sm:text-2xl">{failure ? 'بررسی و بازیابی به‌روزرسانی' : finished ? 'به‌روزرسانی کامل شد' : 'انتخاب نسخه و روش نصب'}</DialogTitle><DialogDescription className="mt-1 max-w-2xl leading-6">{failure ? 'نسخه‌های موجود را مقایسه کن، گزارش را ببین و در صورت نیاز دوباره تلاش کن.' : finished ? 'نسخهٔ تازه بارگذاری شده است. تغییرات این نسخه:' : 'نسخهٔ نصب‌شده، آخرین مقصدهای main و development و روش قابل استفاده روی این سرور را کنار هم ببین.'}</DialogDescription></div></div>
+    </DialogHeader>
+    {finished ? <div className="space-y-4">
+      <div className="arg-status-success flex items-center gap-2 rounded-xl border p-3 text-sm"><CheckCircle2 size={18}/>{refreshing ? 'در حال تازه‌سازی پنل…' : 'نسخهٔ تازه بارگذاری شد.'}</div>
+      <p className="text-xs leading-6 text-muted-foreground">تغییرات زیر مربوط به نسخهٔ تازه‌بارگذاری‌شده است.</p>
+      <div className="max-h-[42vh] overflow-y-auto rounded-xl border border-border bg-background p-4"><ChangelogView content={changelog}/></div>
+      <UpdateLogDetails/>
+      <div className="grid gap-2 sm:grid-cols-3"><Button onClick={refreshPanelManually} aria-busy={refreshingPanel}><RefreshCw size={15} className={refreshingPanel ? 'animate-spin' : ''}/>{refreshingPanel ? 'در حال رفرش…' : 'رفرش کامل صفحه'}</Button>{canInstall && <Button type="button" variant="outline" disabled={rollingBack} onClick={onRollback}><RotateCw size={15} className={rollingBack ? 'animate-spin' : ''}/>{rollingBack ? 'در حال بازگشت…' : 'بازگشت به نسخهٔ قبل'}</Button>}<Button variant="outline" onClick={() => onOpenChange(false)}>متوجه شدم</Button></div>
+    </div> : <div className="space-y-5">
+      {failure && <div role="alert" className="arg-status-danger rounded-xl border p-4 text-sm"><div className="mb-1 flex items-center gap-2 font-semibold"><X size={17}/>به‌روزرسانی انجام نشد</div><p className="leading-6">{failure}</p></div>}
+      <section className="grid gap-3 rounded-2xl border border-border bg-card/55 p-4 sm:grid-cols-[minmax(0,.8fr)_minmax(0,1.2fr)]">
+        <div className="min-w-0"><p className="text-[11px] text-muted-foreground">نسخهٔ نصب‌شده</p><p className="mt-1 truncate font-mono text-xl font-bold tracking-tight text-foreground sm:text-2xl" dir="ltr">{update.local_version ? `v${update.local_version}` : '—'}</p><p className="mt-1 truncate font-mono text-[10px] text-muted-foreground" dir="ltr">COMMIT {update.local || '—'}</p></div>
+        <div className="min-w-0 border-t border-border/70 pt-3 sm:border-r sm:border-t-0 sm:pr-4 sm:pt-0"><div className="flex flex-wrap items-center justify-between gap-2"><p className="text-[11px] text-muted-foreground">مقصد انتخاب‌شده</p><Badge variant="outline" size="sm"><span className="font-mono" dir="ltr">{updateBranch}</span></Badge></div><p className="mt-1 truncate font-mono text-xl font-bold tracking-tight text-foreground sm:text-2xl" dir="ltr">{selected.remote_version ? `v${selected.remote_version}` : '—'}</p><p className="mt-1 truncate font-mono text-[10px] text-muted-foreground" dir="ltr">COMMIT {selected.remote || '—'}</p></div>
+      </section>
+      <UpdateBranchSelector branch={updateBranch} channels={channels} checking={checking} canChange={canInstall} onChange={onUpdateBranchChange}/>
+      {checking ? <div role="status" className="flex items-center gap-2 rounded-xl border border-border bg-card/50 p-4 text-sm text-muted-foreground"><RefreshCw size={16} className="animate-spin text-primary"/>در حال دریافت نسخه و بررسی فایل‌های نصب هر شاخه…</div> : selected.status === 'available' ? <div className={cn('flex items-start gap-2.5 rounded-xl border p-3 text-sm', direction === 'older' ? 'arg-status-warning' : 'arg-status-info')}><CheckCircle2 size={17} className="mt-0.5 shrink-0"/><span className="leading-6">{targetSummary}</span></div> : selected.status === 'current' ? <div className="arg-status-success flex items-start gap-2.5 rounded-xl border p-3 text-sm"><CheckCircle2 size={17} className="mt-0.5 shrink-0"/><span className="leading-6">این Commit روی سرور نصب است.</span></div> : <div role="alert" className="arg-status-danger rounded-xl border p-3 text-sm leading-6">{selected.error || 'بررسی نسخه ناموفق بود؛ اتصال سرور به GitHub را بررسی و دوباره تلاش کن.'}</div>}
+      {canInstall && selected.status === 'available' && <UpdateMethodSelector strategy={installStrategy} onStrategyChange={onStrategyChange} buildMode={buildMode} onBuildModeChange={onBuildModeChange} releaseAvailable={releaseAvailability} releaseTarget={selected.release_target}/>}
+      <UpdateLogDetails/>
+      <div className="flex flex-wrap justify-end gap-2 border-t border-border/70 pt-4"><Button type="button" variant="outline" disabled={updating || rollingBack || !canInstall} onClick={onRollback}><RotateCw size={15} className={rollingBack ? 'animate-spin' : ''}/>{rollingBack ? 'در حال بازگشت…' : 'بازگشت به نسخهٔ قبل'}</Button><Button variant="outline" disabled={checking || updating || rollingBack} onClick={onCheck}><RefreshCw size={15} className={checking ? 'animate-spin' : ''}/>بررسی دوبارهٔ هر دو شاخه</Button>{canInstall && selected.status === 'available' && <Button disabled={checking || updating || (installStrategy === 'release' && !releaseAvailable)} onClick={() => onInstall(buildMode, installStrategy)}>{updating ? 'در حال شروع…' : direction === 'older' ? 'نصب نسخهٔ قدیمی‌تر' : `نصب ${selected.remote_version ? `v${selected.remote_version}` : 'نسخهٔ انتخاب‌شده'}`}</Button>}<Button variant="ghost" onClick={() => onOpenChange(false)}>بستن</Button></div>
     </div>}
   </DialogContent></Dialog>
 }
@@ -545,13 +622,13 @@ function UpdateOverlay({ active, stage, startedAt, shared, rollback, branch, bui
   const descriptions = rollback
     ? ['جلوگیری از تداخل با آپدیت', 'تهیهٔ snapshot برای امکان برگشت', 'جایگزینی نسخه و دیتابیس', 'راه‌اندازی مجدد سرویس ARG', 'تأیید پاسخ پنل']
     : ['آماده‌سازی به‌روزرسانی', strategy === 'release' ? 'دریافت باینری و بررسی checksum و نسخه' : 'کامپایل نسخهٔ جدید روی همین سرور', 'نصب اتمیک باینری', 'راه‌اندازی مجدد سرویس ARG', 'بررسی سلامت نسخهٔ جدید']
-  return <div ref={overlayRef} tabIndex={-1} className="fixed inset-0 z-[100] grid place-items-center bg-[#080d12]/95 p-4 backdrop-blur-md outline-none" role="alertdialog" aria-modal="true" aria-labelledby="update-overlay-title" aria-describedby="update-overlay-description">
-    <div className="arg-glass-popover max-h-[calc(100dvh-2rem)] w-full max-w-xl overflow-y-auto rounded-2xl border border-[#dda46f]/25 p-5 text-right sm:p-7">
-      <div className="flex items-start justify-between gap-3"><div className="flex min-w-0 items-center gap-3"><div className="relative grid h-12 w-12 shrink-0 place-items-center rounded-xl border border-[#ffcb91]/40 bg-[#dda46f]/15 text-[#ffd19a] shadow-[0_0_26px_rgba(221,164,111,.25)]"><RefreshCw size={22} className="animate-spin"/><i className="absolute -right-1 -top-1 h-2.5 w-2.5 animate-pulse rounded-full bg-[#ffe2b9] shadow-[0_0_12px_#dda46f]"/></div><div className="min-w-0"><h2 id="update-overlay-title" className="text-lg font-bold text-white">{refreshing ? 'در حال بارگذاری نسخهٔ جدید' : rollback ? 'در حال بازگشت ARG' : 'در حال به‌روزرسانی ARG'}</h2><p id="update-overlay-description" className="mt-1 text-xs leading-6 text-slate-300">{refreshing ? 'پس از رفرش کامل، تغییرات نسخهٔ نصب‌شده نمایش داده می‌شود.' : shared ? (rollback ? 'بازگشت در نشست دیگری شروع شده؛ وضعیت واقعی سرور نمایش داده می‌شود.' : 'آپدیت در نشست دیگری شروع شده؛ مراحل واقعی سرور نمایش داده می‌شوند.') : rollback ? 'نسخه و دیتابیس قبلی در حال بازیابی و بررسی سلامت هستند.' : 'مراحل مطابق وضعیت سرور نمایش داده می‌شوند، نه درصد تخمینی.'}</p></div></div><Button type="button" variant="ghost" size="icon" onClick={onMinimize} aria-label="کوچک‌کردن پنجرهٔ وضعیت آپدیت" title="کوچک‌کردن؛ عملیات ادامه پیدا می‌کند" className="h-9 w-9 shrink-0 text-slate-300 hover:bg-white/10 hover:text-white"><Minimize2 size={17}/></Button></div>
-      <div className="mt-5 flex items-center justify-between gap-3 rounded-xl border border-white/10 bg-black/20 px-4 py-3"><span className="text-xs font-semibold text-[#ffd29c]">{refreshing ? 'آماده‌سازی رابط جدید…' : descriptions[stage - 1]}</span><span className="rounded-md bg-[#dda46f]/10 px-2 py-1 font-mono text-xs tabular-nums text-[#ffca91]" dir="ltr">{elapsedLabel}</span></div>
-      {!refreshing && !rollback && (branch || strategy) && <div className="mt-2 flex flex-wrap gap-2 text-[11px] text-slate-300"><span className="rounded-md border border-white/10 bg-white/[.03] px-2 py-1">شاخه: <b className="font-mono text-[#ffd19a]" dir="ltr">{branch || '—'}</b></span><span className="rounded-md border border-white/10 bg-white/[.03] px-2 py-1">روش: <b className="font-mono text-[#ffd19a]" dir="ltr">{strategy === 'release' ? 'prebuilt release' : 'source compile'}</b></span>{strategy === 'source' && <span className="rounded-md border border-white/10 bg-white/[.03] px-2 py-1">حافظهٔ ساخت: <b className="font-mono text-[#ffd19a]" dir="ltr">{buildMode || '—'}</b></span>}</div>}
-      {!refreshing && <div className="mt-5"><UnifiedStepper progressLabel={rollback ? 'پیشرفت بازگشت نسخه' : 'پیشرفت به‌روزرسانی'} ariaLabel={rollback ? 'مراحل بازگشت نسخه' : 'مراحل به‌روزرسانی'} currentStep={stage - 1} compact={false} steps={labels.map((title, index) => ({ id: `${index + 1}`, title }))}/><p className="mt-3 text-xs leading-6 text-slate-400">مراحل پایان‌یافته تیک می‌خورند؛ وضعیت جاری از Backend گرفته می‌شود و پیشرفت تخمینی نمایش داده نمی‌شود.</p></div>}
-      <div className="mt-5"><UpdateLogDetails active={!refreshing}/></div><div className="mt-3 flex flex-wrap items-center justify-between gap-3"><p role="status" aria-live="polite" className="text-xs leading-6 text-slate-400">{refreshing ? 'پس از بازشدن نسخهٔ جدید، گزارش تغییرات نمایش داده می‌شود.' : rollback ? 'Rollback تراکنش بازیابی باینری و دیتابیس است و در این مرحله قابل لغو نیست؛ نتیجهٔ بررسی سلامت نمایش داده می‌شود.' : stage === 2 && strategy !== 'release' ? 'کامپایل Rust ممکن است چند دقیقه طول بکشد. گزارش زنده نام بخش‌های درحال ساخت را نشان می‌دهد؛ درصد دقیق و قابل اتکایی از Cargo در دسترس نیست.' : 'در طول نصب، عملیات مدیریتی دیگر موقتاً متوقف می‌شوند.'}</p>{canCancel && !refreshing && !rollback && <Button type="button" variant="outline" disabled={canceling} onClick={onCancel} className="border-rose-300/25 bg-rose-300/[.06] text-rose-100 hover:bg-rose-300/10"><X size={15}/>{canceling ? 'در حال لغو امن…' : 'لغو به‌روزرسانی'}</Button>}</div>
+  return <div ref={overlayRef} tabIndex={-1} className="fixed inset-0 z-[100] grid place-items-center bg-background/95 p-4 backdrop-blur-md outline-none" role="alertdialog" aria-modal="true" aria-labelledby="update-overlay-title" aria-describedby="update-overlay-description">
+    <div className="arg-glass-popover max-h-[calc(100dvh-2rem)] w-full max-w-xl overflow-y-auto rounded-2xl border border-primary/25 p-5 text-right text-foreground sm:p-7">
+      <div className="flex items-start justify-between gap-3"><div className="flex min-w-0 items-center gap-3"><div className="relative grid h-12 w-12 shrink-0 place-items-center rounded-xl border border-primary/30 bg-primary/10 text-primary"><RefreshCw size={22} className="animate-spin"/><i className="absolute -right-1 -top-1 h-2.5 w-2.5 animate-pulse rounded-full bg-primary"/></div><div className="min-w-0"><h2 id="update-overlay-title" className="text-lg font-bold text-foreground">{refreshing ? 'در حال بارگذاری نسخهٔ جدید' : rollback ? 'در حال بازگشت ARG' : 'در حال به‌روزرسانی ARG'}</h2><p id="update-overlay-description" className="mt-1 text-xs leading-6 text-muted-foreground">{refreshing ? 'پس از رفرش کامل، تغییرات نسخهٔ نصب‌شده نمایش داده می‌شود.' : shared ? (rollback ? 'بازگشت در نشست دیگری شروع شده؛ وضعیت واقعی سرور نمایش داده می‌شود.' : 'آپدیت در نشست دیگری شروع شده؛ مراحل واقعی سرور نمایش داده می‌شوند.') : rollback ? 'نسخه و دیتابیس قبلی در حال بازیابی و بررسی سلامت هستند.' : 'مراحل مطابق وضعیت سرور نمایش داده می‌شوند، نه درصد تخمینی.'}</p></div></div><Button type="button" variant="ghost" size="icon" onClick={onMinimize} aria-label="کوچک‌کردن پنجرهٔ وضعیت آپدیت" title="کوچک‌کردن؛ عملیات ادامه پیدا می‌کند" className="h-9 w-9 shrink-0 text-muted-foreground hover:bg-accent hover:text-foreground"><Minimize2 size={17}/></Button></div>
+      <div className="mt-5 flex items-center justify-between gap-3 rounded-xl border border-border bg-card/65 px-4 py-3"><span className="text-xs font-semibold text-foreground">{refreshing ? 'آماده‌سازی رابط جدید…' : descriptions[stage - 1]}</span><span className="rounded-md border border-primary/20 bg-primary/10 px-2 py-1 font-mono text-xs tabular-nums text-primary" dir="ltr">{elapsedLabel}</span></div>
+      {!refreshing && !rollback && (branch || strategy) && <div className="mt-2 flex flex-wrap gap-2 text-[11px] text-muted-foreground"><span className="rounded-md border border-border bg-secondary/60 px-2 py-1">شاخه: <b className="font-mono text-foreground" dir="ltr">{branch || '—'}</b></span><span className="rounded-md border border-border bg-secondary/60 px-2 py-1">روش: <b className="font-mono text-foreground" dir="ltr">{strategy === 'release' ? 'prebuilt release' : 'source compile'}</b></span>{strategy === 'source' && <span className="rounded-md border border-border bg-secondary/60 px-2 py-1">حافظهٔ ساخت: <b className="font-mono text-foreground" dir="ltr">{buildMode || '—'}</b></span>}</div>}
+      {!refreshing && <div className="mt-5"><UnifiedStepper progressLabel={rollback ? 'پیشرفت بازگشت نسخه' : 'پیشرفت به‌روزرسانی'} ariaLabel={rollback ? 'مراحل بازگشت نسخه' : 'مراحل به‌روزرسانی'} currentStep={stage - 1} compact={false} steps={labels.map((title, index) => ({ id: `${index + 1}`, title }))}/><p className="mt-3 text-xs leading-6 text-muted-foreground">مراحل پایان‌یافته تیک می‌خورند؛ وضعیت جاری از Backend گرفته می‌شود و پیشرفت تخمینی نمایش داده نمی‌شود.</p></div>}
+      <div className="mt-5"><UpdateLogDetails active={!refreshing}/></div><div className="mt-3 flex flex-wrap items-center justify-between gap-3"><p role="status" aria-live="polite" className="text-xs leading-6 text-muted-foreground">{refreshing ? 'پس از بازشدن نسخهٔ جدید، گزارش تغییرات نمایش داده می‌شود.' : rollback ? 'Rollback تراکنش بازیابی باینری و دیتابیس است و در این مرحله قابل لغو نیست؛ نتیجهٔ بررسی سلامت نمایش داده می‌شود.' : stage === 2 && strategy !== 'release' ? 'کامپایل Rust ممکن است چند دقیقه طول بکشد. گزارش زنده نام بخش‌های درحال ساخت را نشان می‌دهد؛ درصد دقیق و قابل اتکایی از Cargo در دسترس نیست.' : 'در طول نصب، عملیات مدیریتی دیگر موقتاً متوقف می‌شوند.'}</p>{canCancel && !refreshing && !rollback && <Button type="button" variant="outline" disabled={canceling} onClick={onCancel} className="border-destructive/35 bg-destructive/5 text-destructive hover:bg-destructive/10"><X size={15}/>{canceling ? 'در حال لغو امن…' : 'لغو به‌روزرسانی'}</Button>}</div>
     </div>
   </div>
 }
@@ -647,7 +724,8 @@ export default function App() {
     try { return window.localStorage.getItem('arg.arg-sidebar-collapsed') === 'true' } catch { return false }
   })
   const [loadError, setLoadError] = useState('')
-  const [update, setUpdate] = useState<{ status: 'available' | 'current' | 'unavailable'; local?: string; remote?: string; local_version?: string; remote_version?: string; error?: string; instance?: string }>({ status: 'unavailable' })
+  const [update, setUpdate] = useState<UpdateInfo>({ status: 'unavailable' })
+  const [updateChannels, setUpdateChannels] = useState<Record<UpdateBranch, UpdateInfo | null>>({ main: null, development: null })
   const [updateBuildMode, setUpdateBuildMode] = useState<'fast' | 'complete'>(() => {
     try { return window.localStorage.getItem('arg.update-build-mode') === 'fast' ? 'fast' : 'complete' } catch { return 'complete' }
   })
@@ -657,6 +735,7 @@ export default function App() {
   const [updateBranch, setUpdateBranch] = useState<'main' | 'development'>(() => {
     try { return window.localStorage.getItem('arg.update-branch') === 'development' ? 'development' : 'main' } catch { return 'main' }
   })
+  const updateBranchRef = useRef<UpdateBranch>(updateBranch)
   const [updating, setUpdating] = useState(false)
   const [updateFailure, setUpdateFailure] = useState<string | null>(null)
   const [cancelingUpdate, setCancelingUpdate] = useState(false)
@@ -782,17 +861,32 @@ export default function App() {
       mobileMenuButton.current?.focus()
     }
   }, [mobileOpen])
-  const checkUpdate = useCallback(async (announce = false, branch: 'main' | 'development' = updateBranch) => {
+  const checkUpdate = useCallback(async (announce = false, branch: UpdateBranch = updateBranch) => {
     if (!installed || !user) return
     try {
-      const result = await api<typeof update>(`update?branch=${branch}`)
-      setUpdate(result)
+      const result = await api<UpdateInfo>(`update?branch=${branch}`)
+      const channelResult = { ...result, branch }
+      setUpdateChannels((current) => ({ ...current, [branch]: channelResult }))
+      if (branch === updateBranchRef.current) setUpdate(channelResult)
       if (announce) notifyUser(result.status === 'available' ? `نسخهٔ جدید ARG از شاخهٔ ${branch} (${result.remote_version ? `v${result.remote_version}` : result.remote}) آماده است.` : result.status === 'current' ? `ARG در شاخهٔ ${branch} به‌روز است.` : result.error || 'بررسی نسخه انجام نشد.')
     } catch (error) {
-      setUpdate({ status: 'unavailable', error: error instanceof Error ? error.message : 'بررسی نسخه انجام نشد.' })
+      const result: UpdateInfo = { status: 'unavailable', branch, error: error instanceof Error ? error.message : 'بررسی نسخه انجام نشد.' }
+      setUpdateChannels((current) => ({ ...current, [branch]: result }))
+      if (branch === updateBranchRef.current) setUpdate(result)
       if (announce) notifyUser(error instanceof Error ? error.message : 'بررسی آپدیت ناموفق بود')
     }
   }, [installed, user, updateBranch])
+  const checkAllUpdates = useCallback(async () => {
+    if (!installed || !user) return
+    const loadChannel = async (branch: UpdateBranch): Promise<UpdateInfo> => {
+      try { return { ...(await api<UpdateInfo>(`update?branch=${branch}`)), branch } }
+      catch (error) { return { status: 'unavailable', branch, error: error instanceof Error ? error.message : 'بررسی نسخه انجام نشد.' } }
+    }
+    const [main, development] = await Promise.all([loadChannel('main'), loadChannel('development')])
+    const next = { main, development }
+    setUpdateChannels(next)
+    setUpdate(next[updateBranchRef.current])
+  }, [installed, user])
   useEffect(() => {
     void checkUpdate()
     const timer = window.setInterval(() => void checkUpdate(), 300000)
@@ -893,8 +987,7 @@ export default function App() {
     setUpdateFailure(null)
     setUpdateDialogOpen(true)
     setCheckingUpdate(true)
-    await checkUpdate()
-    setCheckingUpdate(false)
+    try { await checkAllUpdates() } finally { setCheckingUpdate(false) }
   }
   function finishUpdateAndRefresh() {
     if (reloadScheduled.current) return
@@ -971,8 +1064,10 @@ export default function App() {
     try { window.localStorage.setItem('arg.update-strategy', strategy) } catch { /* The selected method still applies for this session. */ }
   }
   function changeUpdateBranch(branch: 'main' | 'development') {
+    updateBranchRef.current = branch
     setUpdateBranch(branch)
     try { window.localStorage.setItem('arg.update-branch', branch) } catch { /* The selected branch still applies for this session. */ }
+    setUpdate(updateChannels[branch] || { status: 'unavailable', branch, error: 'در حال دریافت اطلاعات این شاخه…' })
     setCheckingUpdate(true)
     void checkUpdate(false, branch).finally(() => setCheckingUpdate(false))
   }
@@ -1172,7 +1267,7 @@ export default function App() {
               <>
                 {user.role === 'admin' && workspaceMode === 'multi' && <label className="mr-1 flex h-9 max-w-[148px] shrink-0 items-center rounded-lg border border-border/70 bg-background/70 px-2 sm:max-w-[180px]"><span className="sr-only">فضای کار</span><select aria-label="انتخاب فضای کار VPS" value={workspaceNodeId} onChange={(event) => { const key = event.target.value; if (key === 'all') { openWorkspace('all'); return } const selected = workspaceNodes.find((node) => node.workspace_key === key); if (key && !selected?.workspace_ready) { notifyUser('این Node برای فضای کار کامل آماده نیست؛ آن را حذف و دوباره جفت‌سازی کن.'); return } openWorkspace(key) }} className="min-w-0 max-w-full bg-transparent text-xs text-foreground outline-none"><option value="">این VPS</option><option value="all">همهٔ سرورها · فقط خواندنی</option>{workspaceNodes.map((node) => <option key={node.workspace_key} value={node.workspace_key} disabled={!node.workspace_ready}>{node.public_name && node.public_name !== node.name ? `${node.public_name} · ${node.name}` : node.public_name || node.name}{node.workspace_ready ? '' : ' · نیاز به جفت‌سازی'}</option>)}</select></label>}
                 <ThemeToggle />
-                <Button variant="ghost" size="icon" onClick={() => void openUpdateDialog()} disabled={checkingUpdate || updateInProgress} aria-busy={checkingUpdate || updateInProgress} aria-label="بررسی و به‌روزرسانی پنل" title={updateInProgress ? 'به‌روزرسانی پنل در حال انجام است' : checkingUpdate ? 'در حال بررسی نسخه‌ها…' : 'بررسی و به‌روزرسانی پنل'} className="relative h-9 w-9 shrink-0 text-muted-foreground hover:text-primary"><RefreshCw size={17} className={checkingUpdate || updateInProgress ? 'animate-spin' : ''}/>{update.status === 'available' && <span className="absolute right-1 top-1 h-2 w-2 rounded-full bg-amber-400"/>}</Button>
+                <Button variant="ghost" size="icon" onClick={() => void openUpdateDialog()} disabled={checkingUpdate || updateInProgress} aria-busy={checkingUpdate || updateInProgress} aria-label="بررسی و به‌روزرسانی پنل" title={updateInProgress ? 'به‌روزرسانی پنل در حال انجام است' : checkingUpdate ? 'در حال بررسی نسخه‌ها…' : 'بررسی و به‌روزرسانی پنل'} className="relative h-9 w-9 shrink-0 text-muted-foreground hover:text-primary"><RefreshCw size={17} className={checkingUpdate || updateInProgress ? 'animate-spin' : ''}/>{update.status === 'available' && <span className="absolute right-1 top-1 h-2 w-2 rounded-full" style={{ backgroundColor: 'var(--arg-warning)' }}/>}</Button>
                 <a href="https://github.com/themrcortex/arg" target="_blank" rel="noopener noreferrer" className="grid h-9 w-9 shrink-0 place-items-center rounded-lg text-muted-foreground transition hover:bg-accent hover:text-foreground" aria-label="GitHub پروژه" title="GitHub پروژه"><Github size={18}/></a>
                 <a href="https://themrcortex.github.io/arg/" target="_blank" rel="noopener noreferrer" className="grid h-9 w-9 shrink-0 place-items-center rounded-lg text-muted-foreground transition hover:bg-accent hover:text-foreground" aria-label="مستندات ARG" title="مستندات ARG"><BookOpen size={17}/></a>
                 <a href="https://t.me/mrc0rtex" target="_blank" rel="noopener noreferrer" className="grid h-9 w-9 shrink-0 place-items-center rounded-lg text-muted-foreground transition hover:bg-accent hover:text-foreground" aria-label="راهنما و پشتیبانی" title="راهنما و پشتیبانی"><LifeBuoy size={18}/></a>
@@ -1190,7 +1285,7 @@ export default function App() {
             {!pageReady ? <PageRouteSkeleton label={navigation.find((item) => item.id === currentPage)?.label || 'صفحه'}/> : <Suspense fallback={<PageRouteSkeleton label={navigation.find((item) => item.id === currentPage)?.label || 'صفحه'}/>}><div className="arg-page-enter">
             {currentPage === 'ssh-keys' && user.role === 'admin' ? <Suspense fallback={<PageRouteSkeleton label="کلیدهای SSH"/>}><SshKeysPage Heading={PageHeading} notify={notifyUser}/></Suspense> : currentPage === 'apps' && user.role === 'admin' ? <Suspense fallback={<PageRouteSkeleton label="اپلیکیشن‌ها"/>}><ApplicationsPage Heading={PageHeading} notify={notifyUser} allServers={workspaceNodeId === 'all'} workspaceKey={workspaceNodeId} onOpenWorkspace={openWorkspace}/></Suspense> : currentPage === 'app-mesh' && user.role === 'admin' ? <Suspense fallback={<PageRouteSkeleton label="شبکهٔ اپلیکیشن‌ها"/>}><ApplicationMeshPage Heading={PageHeading} notify={notifyUser} allServers={workspaceNodeId === 'all'}/></Suspense> : workspaceNodeId === 'all' ? <AllServersPage Heading={PageHeading} onOpen={openWorkspace}/> : <>
               {currentPage === 'dashboard' && <DashboardPage Heading={PageHeading} notify={notifyUser} user={user} workspaceMode={workspaceMode} onOpenWorkspace={openWorkspace} />}
-              {currentPage === 'system' && <SystemPage Heading={PageHeading} notify={notifyUser} />}
+              {currentPage === 'system' && <SystemPage Heading={PageHeading} notify={notifyUser} user={user} />}
               {currentPage === 'nodes' && user.role === 'admin' && <NodesPage Heading={PageHeading} notify={notifyUser} workspaceMode={workspaceMode} onWorkspaceModeChange={changeWorkspaceMode} />}
               {currentPage === 'maintenance' && user.role === 'admin' && <MaintenancePage Heading={PageHeading} notify={notifyUser} />}
               {currentPage === 'ports' && <PortsPage Heading={PageHeading} notify={notifyUser} />}
@@ -1224,7 +1319,7 @@ export default function App() {
         <UpdateOverlay active={updateInProgress && !updateOverlayMinimized} stage={activeUpdateStage} startedAt={activeUpdateStartedAt} shared={sharedUpdate.updating && !updating} rollback={sharedUpdate.operation === 'rollback' || (sharedUpdate.job_id?.startsWith('arg-rollback-') ?? false)} branch={sharedUpdate.branch} buildMode={sharedUpdate.build_mode} strategy={sharedUpdate.strategy} refreshing={reloadQueued} canCancel={user.role === 'admin'} canceling={cancelingUpdate} onCancel={() => void cancelUpdate()} onMinimize={() => setUpdateOverlayMinimized(true)}/>
         {updateInProgress && updateOverlayMinimized && <button type="button" onClick={() => setUpdateOverlayMinimized(false)} className="fixed bottom-4 right-4 z-[95] flex max-w-[calc(100vw-2rem)] items-center gap-3 rounded-xl border border-primary/30 bg-card/95 px-4 py-3 text-right text-sm text-foreground shadow-xl backdrop-blur-md transition hover:border-primary/50 hover:bg-card" aria-label="بازکردن وضعیت به‌روزرسانی پنل"><RefreshCw size={16} className="shrink-0 animate-spin text-primary"/><span className="min-w-0"><b className="block">به‌روزرسانی پنل در حال اجراست</b><span className="block truncate text-xs text-muted-foreground">{activeUpdateStage === 2 ? 'در حال کامپایل…' : 'عملیات ادامه دارد؛ برای نمایش جزئیات کلیک کن'}</span></span></button>}
         <UpdateActionConfirmation action={updateConfirmAction} busy={cancelingUpdate || rollingBack} onCancel={() => setUpdateConfirmAction(null)} onConfirm={() => void (updateConfirmAction === 'rollback' ? executeRollbackUpdate() : executeCancelUpdate())}/>
-        <UpdateDialog open={updateDialogOpen} onOpenChange={(open) => { if (!updateInProgress) setUpdateDialogOpen(open); if (!open) { setUpdateFinished(false); setUpdateFailure(null); setReloadQueued(false) } }} update={update} checking={checkingUpdate} updating={updateInProgress} finished={updateFinished} refreshing={reloadQueued} failure={updateFailure} canInstall={user.role === 'admin'} changelog={latestChangelog || 'در حال بارگذاری تغییرات نسخه…'} buildMode={updateBuildMode} onBuildModeChange={changeUpdateBuildMode} strategy={updateStrategy} onStrategyChange={changeUpdateStrategy} updateBranch={updateBranch} onUpdateBranchChange={changeUpdateBranch} onCheck={() => void openUpdateDialog()} onInstall={(mode, strategy) => void runUpdate(mode, strategy)} onRollback={() => void rollbackUpdate()} rollingBack={rollingBack} onForceRefresh={() => void forceFreshPanelReload(false)}/>
+        <UpdateDialog open={updateDialogOpen} onOpenChange={(open) => { if (!updateInProgress) setUpdateDialogOpen(open); if (!open) { setUpdateFinished(false); setUpdateFailure(null); setReloadQueued(false) } }} update={update} channels={updateChannels} checking={checkingUpdate} updating={updateInProgress} finished={updateFinished} refreshing={reloadQueued} failure={updateFailure} canInstall={user.role === 'admin'} changelog={latestChangelog || 'در حال بارگذاری تغییرات نسخه…'} buildMode={updateBuildMode} onBuildModeChange={changeUpdateBuildMode} strategy={updateStrategy} onStrategyChange={changeUpdateStrategy} updateBranch={updateBranch} onUpdateBranchChange={changeUpdateBranch} onCheck={() => void openUpdateDialog()} onInstall={(mode, strategy) => void runUpdate(mode, strategy)} onRollback={() => void rollbackUpdate()} rollingBack={rollingBack} onForceRefresh={() => void forceFreshPanelReload(false)}/>
       </AppShell>
     </PanelTimeZoneContext.Provider>
   )

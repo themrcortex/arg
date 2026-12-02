@@ -13,7 +13,7 @@ const DialogContent = React.forwardRef<
   React.ComponentPropsWithoutRef<typeof DialogPrimitive.Content>
 >(({ className, children, style, ...props }, ref) => (
   <DialogPrimitive.Portal>
-    <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-[#090f14]/75 backdrop-blur-[3px]" />
+    <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-black/40 backdrop-blur-[3px]" />
     <DialogPrimitive.Content
       ref={ref}
       className={cn(
@@ -27,7 +27,7 @@ const DialogContent = React.forwardRef<
         {children}
       </div>
       <DialogPrimitive.Close
-        className="absolute left-2.5 top-2.5 z-10 grid h-9 w-9 place-items-center rounded-lg border border-white/10 bg-background/85 text-muted-foreground shadow-sm backdrop-blur transition hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="absolute left-2.5 top-2.5 z-10 grid h-9 w-9 place-items-center rounded-lg border border-border bg-background/90 text-muted-foreground shadow-sm backdrop-blur transition hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         aria-label="بستن"
       >
         <X size={18} />

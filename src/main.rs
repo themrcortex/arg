@@ -25,7 +25,7 @@ use sha2::{Digest, Sha256};
 use std::io::{Read, Write};
 use std::os::unix::net::UnixStream as StdUnixStream;
 use std::os::unix::{
-    fs::{FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt},
+    fs::{DirBuilderExt, FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt},
     io::AsRawFd,
     process::CommandExt,
 };
@@ -51,6 +51,8 @@ const PANEL_CERTBOT_TIMER: &str = "/etc/systemd/system/arg-certbot-renew.timer";
 const PANEL_CERTBOT_SERVICE: &str = "/etc/systemd/system/arg-certbot-renew.service";
 const PANEL_HTTP_PORT: u16 = 8282;
 const PANEL_HTTPS_PORT: u16 = 8443;
+const ARG_SWAP_DIRECTORY: &str = "/var/lib/arg-swap";
+const ARG_SWAP_FSTAB_MARKER: &str = "# ARG managed swap";
 const PRIVILEGED_REQUEST_MAX_BYTES: usize = 4 * 1024 * 1024;
 const PRIVILEGED_RESPONSE_MAX_BYTES: usize = 32 * 1024 * 1024;
 const PRIVILEGED_REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
@@ -267,6 +269,7 @@ fn ensure_metric_storage_columns(db: &Connection) -> Result<(), rusqlite::Error>
         ("disk_write_rate", "REAL"),
         ("disk_used_bytes", "INTEGER"),
         ("disk_total_bytes", "INTEGER"),
+        ("swap_used_percent", "REAL"),
     ] {
         if !existing.iter().any(|column| column == name) {
             db.execute_batch(&format!(
@@ -1355,8 +1358,7 @@ async fn get_panel_tls_settings(State(state): State<AppState>, headers: HeaderMa
         ),
         _ => (configured_cert, configured_key),
     };
-    let bind = env::var("ARG_TLS_BIND")
-        .unwrap_or_else(|_| format!("0.0.0.0:{PANEL_HTTPS_PORT}"));
+    let bind = env::var("ARG_TLS_BIND").unwrap_or_else(|_| format!("0.0.0.0:{PANEL_HTTPS_PORT}"));
     let server_name = fs::read_to_string("/etc/arg/https-domain")
         .unwrap_or_default()
         .trim()
@@ -1528,6 +1530,14 @@ async fn collect_metrics(state: AppState) {
         } else {
             0.0
         };
+        let swap_used_percent = mem
+            .get("SwapTotal")
+            .copied()
+            .filter(|total| *total > 0)
+            .map(|total| {
+                let free = mem.get("SwapFree").copied().unwrap_or(0).min(total);
+                (100.0 * (total.saturating_sub(free) as f64 / total as f64)).clamp(0.0, 100.0)
+            });
         let (disk_total, disk_used, _disk_available, disk) = storage_mounts::root_usage()
             .unwrap_or_else(|| {
                 let (total, used, available) = metrics::disk_usage();
@@ -1558,7 +1568,7 @@ async fn collect_metrics(state: AppState) {
                 if setting_u64(&db, "history_enabled", 1) != 1 {
                     continue;
                 }
-                let _ = db.execute("INSERT OR REPLACE INTO metric_samples(at,cpu,memory,disk,rx_rate,tx_rate,disk_read_rate,disk_write_rate,disk_used_bytes,disk_total_bytes) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)", params![at,cpu,memory,disk,rx_rate,tx_rate,disk_read_rate.map(|rates|rates.0),disk_read_rate.map(|rates|rates.1),disk_used.min(i64::MAX as u64) as i64,disk_total.min(i64::MAX as u64) as i64]);
+                let _ = db.execute("INSERT OR REPLACE INTO metric_samples(at,cpu,memory,disk,rx_rate,tx_rate,disk_read_rate,disk_write_rate,disk_used_bytes,disk_total_bytes,swap_used_percent) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)", params![at,cpu,memory,disk,rx_rate,tx_rate,disk_read_rate.map(|rates|rates.0),disk_read_rate.map(|rates|rates.1),disk_used.min(i64::MAX as u64) as i64,disk_total.min(i64::MAX as u64) as i64,swap_used_percent]);
                 for (hour, interface, rx_bytes, tx_bytes, eligible) in traffic_rows {
                     let _ = db.execute("INSERT INTO network_traffic_hourly(hour_start,interface,rx_bytes,tx_bytes,eligible_for_total) VALUES (?1,?2,?3,?4,?5) ON CONFLICT(hour_start,interface) DO UPDATE SET rx_bytes=network_traffic_hourly.rx_bytes+excluded.rx_bytes,tx_bytes=network_traffic_hourly.tx_bytes+excluded.tx_bytes,eligible_for_total=MAX(network_traffic_hourly.eligible_for_total,excluded.eligible_for_total)", params![hour,interface,rx_bytes.min(i64::MAX as u64) as i64,tx_bytes.min(i64::MAX as u64) as i64,if eligible {1} else {0}]);
                 }
@@ -1619,13 +1629,13 @@ async fn history(
         }
     };
     let mut stmt = db.prepare(
-        "SELECT at,cpu,memory,disk,rx_rate,tx_rate,disk_read_rate,disk_write_rate,disk_used_bytes,disk_total_bytes FROM (SELECT at,cpu,memory,disk,rx_rate,tx_rate,disk_read_rate,disk_write_rate,disk_used_bytes,disk_total_bytes,ROW_NUMBER() OVER (ORDER BY at) AS sample_index FROM metric_samples WHERE at>=?1 AND at<=?2) WHERE (sample_index - 1) % ?3 = 0 ORDER BY at",
+        "SELECT at,cpu,memory,disk,rx_rate,tx_rate,disk_read_rate,disk_write_rate,disk_used_bytes,disk_total_bytes,swap_used_percent FROM (SELECT at,cpu,memory,disk,rx_rate,tx_rate,disk_read_rate,disk_write_rate,disk_used_bytes,disk_total_bytes,swap_used_percent,ROW_NUMBER() OVER (ORDER BY at) AS sample_index FROM metric_samples WHERE at>=?1 AND at<=?2) WHERE (sample_index - 1) % ?3 = 0 ORDER BY at",
     ).map_err(db_error)?;
     let rows = stmt.query_map(params![from, to, step as i64], |row| Ok(json!({
         "at": row.get::<_, i64>(0)?, "cpu": row.get::<_, f64>(1)?, "memory": row.get::<_, f64>(2)?, "disk": row.get::<_, f64>(3)?,
         "rx": row.get::<_, f64>(4)?, "tx": row.get::<_, f64>(5)?,
         "disk_read": row.get::<_, Option<f64>>(6)?, "disk_write": row.get::<_, Option<f64>>(7)?,
-        "disk_used_bytes": row.get::<_, Option<i64>>(8)?, "disk_total_bytes": row.get::<_, Option<i64>>(9)?
+        "disk_used_bytes": row.get::<_, Option<i64>>(8)?, "disk_total_bytes": row.get::<_, Option<i64>>(9)?, "swap_used_percent": row.get::<_, Option<f64>>(10)?
     }))).map_err(db_error)?;
     let samples: Vec<Value> = rows.collect::<Result<_, _>>().map_err(db_error)?;
     Ok(Json(
@@ -2308,15 +2318,18 @@ fn read_managed_rule(
     .map_err(|_| error(StatusCode::NOT_FOUND, "Firewall rule not found"))
 }
 fn privileged_request(request: Value) -> Result<Value, (StatusCode, Json<Value>)> {
+    let response_timeout = if request["action"] == "swap-set" {
+        std::time::Duration::from_secs(2100)
+    } else {
+        std::time::Duration::from_secs(1800)
+    };
     let mut stream = StdUnixStream::connect(PRIVILEGED_SOCKET).map_err(|_| {
         error(
             StatusCode::SERVICE_UNAVAILABLE,
             "Privileged manager unavailable; run sudo arg update",
         )
     })?;
-    stream
-        .set_read_timeout(Some(std::time::Duration::from_secs(1800)))
-        .ok();
+    stream.set_read_timeout(Some(response_timeout)).ok();
     stream
         .set_write_timeout(Some(std::time::Duration::from_secs(5)))
         .ok();
@@ -2683,6 +2696,69 @@ async fn dashboard(State(state): State<AppState>, headers: HeaderMap) -> ApiResu
         "ports": metrics::listening_ports()
     })))
 }
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SwapSizeInput {
+    size_mib: u64,
+    confirmed: bool,
+}
+async fn get_swap_status(State(state): State<AppState>, headers: HeaderMap) -> ApiResult {
+    {
+        let db = state.lock().unwrap();
+        require_admin(&db, &headers)?;
+    }
+    let response = privileged_request_async(json!({"action":"swap-status"})).await?;
+    if response["ok"] != true {
+        return Err(error(
+            StatusCode::BAD_GATEWAY,
+            response["error"]
+                .as_str()
+                .unwrap_or("خواندن وضعیت Swap سرور ناموفق بود."),
+        ));
+    }
+    Ok(Json(response["data"].clone()))
+}
+async fn set_swap_size(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(input): Json<SwapSizeInput>,
+) -> ApiResult {
+    check_origin(&headers)?;
+    if !input.confirmed
+        || input.size_mib > 16 * 1024
+        || (input.size_mib != 0 && (input.size_mib < 256 || !input.size_mib.is_multiple_of(256)))
+    {
+        return Err(error(
+            StatusCode::BAD_REQUEST,
+            "اندازهٔ Swap باید صفر یا مضربی از ۲۵۶ MiB و حداکثر ۱۶ GiB باشد و عملیات تأیید شود.",
+        ));
+    }
+    let actor = {
+        let db = state.lock().unwrap();
+        require_admin(&db, &headers)?.username
+    };
+    let response = privileged_request_async(json!({
+        "action":"swap-set",
+        "size_mib":input.size_mib
+    }))
+    .await?;
+    if response["ok"] != true {
+        return Err(error(
+            StatusCode::BAD_REQUEST,
+            response["error"]
+                .as_str()
+                .unwrap_or("تغییر اندازهٔ Swap ناموفق بود."),
+        ));
+    }
+    let db = state.lock().unwrap();
+    audit(
+        &db,
+        &actor,
+        "system.swap.resize",
+        &format!("managed_swap_size_mib={}", input.size_mib),
+    );
+    Ok(Json(response["data"].clone()))
+}
 async fn storage_volumes(State(state): State<AppState>, headers: HeaderMap) -> ApiResult {
     {
         let db = state.lock().unwrap();
@@ -2906,7 +2982,18 @@ async fn update_status(branch: &str) -> Value {
         .get(2)
         .copied()
         .filter(|value| *value != "unknown");
-    json!({"status": if local == remote { "current" } else { "available" }, "local": &local[..7], "remote": &remote[..7], "local_version": env!("CARGO_PKG_VERSION"), "remote_version": remote_version, "branch": branch})
+    let release_available = match revisions.get(3).copied() {
+        Some("true") => Some(true),
+        Some("false") => Some(false),
+        _ => None,
+    };
+    let release_target = revisions.get(4).copied().filter(|target| {
+        matches!(
+            *target,
+            "x86_64-unknown-linux-musl" | "aarch64-unknown-linux-musl"
+        )
+    });
+    json!({"status": if local == remote { "current" } else { "available" }, "local": &local[..7], "remote": &remote[..7], "local_version": env!("CARGO_PKG_VERSION"), "remote_version": remote_version, "release_available": release_available, "release_target": release_target, "branch": branch})
 }
 async fn panel_update_status(
     State(state): State<AppState>,
@@ -3598,11 +3685,13 @@ fn valid_tls_source_path(value: &str, private_key: bool) -> bool {
     {
         return false;
     }
-    if value == if private_key {
-        "/etc/arg/tls/privkey.pem"
-    } else {
-        "/etc/arg/tls/fullchain.pem"
-    } {
+    if value
+        == if private_key {
+            "/etc/arg/tls/privkey.pem"
+        } else {
+            "/etc/arg/tls/fullchain.pem"
+        }
+    {
         return true;
     }
     if value.starts_with("/etc/letsencrypt/live/") {
@@ -3619,7 +3708,12 @@ fn valid_tls_source_path(value: &str, private_key: bool) -> bool {
                 .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
             && !name.starts_with('.')
             && !file.contains('/')
-            && file == if private_key { "privkey.pem" } else { "fullchain.pem" };
+            && file
+                == if private_key {
+                    "privkey.pem"
+                } else {
+                    "fullchain.pem"
+                };
     }
 
     let has_extension = |extensions: &[&str]| {
@@ -3818,8 +3912,12 @@ fn docker_tcp_port_is_published(port: u16) -> bool {
         .is_some_and(|output| {
             String::from_utf8_lossy(&output.stdout).lines().any(|line| {
                 let mut fields = line.split_whitespace();
-                fields.next().is_some_and(|container_port| container_port.ends_with("/tcp"))
-                    && fields.next().is_some_and(|host_port| host_port == port.to_string())
+                fields
+                    .next()
+                    .is_some_and(|container_port| container_port.ends_with("/tcp"))
+                    && fields
+                        .next()
+                        .is_some_and(|host_port| host_port == port.to_string())
             })
         })
 }
@@ -3967,7 +4065,9 @@ fn configure_panel_tls(request: &Value) -> Value {
         && (std::net::TcpListener::bind((std::net::Ipv4Addr::UNSPECIFIED, port as u16)).is_err()
             || docker_tcp_port_is_published(port as u16))
     {
-        return failure("ARG's reserved HTTPS port 8443 is unavailable. Free it and try again.".into());
+        return failure(
+            "ARG's reserved HTTPS port 8443 is unavailable. Free it and try again.".into(),
+        );
     }
     if !valid_tls_source_path(certificate_source, false)
         || !valid_tls_source_path(private_key_source, true)
@@ -4283,9 +4383,389 @@ fn configure_panel_tls(request: &Value) -> Value {
     }
 }
 
+fn validate_arg_swap_path(path: &std::path::Path) -> Result<(), String> {
+    if path.parent() != Some(std::path::Path::new(ARG_SWAP_DIRECTORY)) {
+        return Err("The configured ARG swap file is outside the managed directory.".to_owned());
+    }
+    let name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or_else(|| "The configured ARG swap file name is invalid.".to_owned())?;
+    let Some(stem) = name
+        .strip_prefix("arg-swap-")
+        .and_then(|name| name.strip_suffix(".swap"))
+    else {
+        return Err("The configured ARG swap file name is not recognized.".to_owned());
+    };
+    if stem.is_empty()
+        || !stem
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+    {
+        return Err("The configured ARG swap file name is not recognized.".to_owned());
+    }
+    Ok(())
+}
+
+fn read_arg_swap_fstab() -> Result<(String, Option<std::path::PathBuf>), String> {
+    let path = std::path::Path::new("/etc/fstab");
+    let metadata = fs::symlink_metadata(path)
+        .map_err(|error| format!("Could not inspect /etc/fstab: {error}"))?;
+    if !metadata.file_type().is_file() || metadata.uid() != 0 {
+        return Err("/etc/fstab must be a regular file owned by root.".to_owned());
+    }
+    let contents =
+        fs::read_to_string(path).map_err(|error| format!("Could not read /etc/fstab: {error}"))?;
+    let mut managed_path = None;
+    for line in contents
+        .lines()
+        .filter(|line| line.contains(ARG_SWAP_FSTAB_MARKER))
+    {
+        let Some((entry, marker)) = line.rsplit_once(ARG_SWAP_FSTAB_MARKER) else {
+            return Err("The ARG swap entry in /etc/fstab is malformed.".to_owned());
+        };
+        if !marker.trim().is_empty() {
+            return Err("The ARG swap entry in /etc/fstab is malformed.".to_owned());
+        }
+        let fields: Vec<&str> = entry.split_whitespace().collect();
+        if fields.len() != 6 || fields[2] != "swap" {
+            return Err("The ARG swap entry in /etc/fstab is malformed.".to_owned());
+        }
+        if managed_path.is_some() {
+            return Err("More than one ARG managed swap entry exists in /etc/fstab; edit it manually before continuing.".to_owned());
+        }
+        let managed = std::path::PathBuf::from(fields[0]);
+        validate_arg_swap_path(&managed)?;
+        managed_path = Some(managed);
+    }
+    Ok((contents, managed_path))
+}
+
+fn active_arg_swap_paths() -> Result<Vec<std::path::PathBuf>, String> {
+    let contents = fs::read_to_string("/proc/swaps")
+        .map_err(|error| format!("Could not read active swap devices: {error}"))?;
+    let mut paths = Vec::new();
+    for line in contents.lines().skip(1) {
+        let Some(raw_path) = line.split_whitespace().next() else {
+            continue;
+        };
+        let decoded = raw_path
+            .replace("\\040", " ")
+            .replace("\\011", "\t")
+            .replace("\\134", "\\");
+        let path = std::path::PathBuf::from(decoded);
+        if validate_arg_swap_path(&path).is_ok() {
+            paths.push(path);
+        }
+    }
+    Ok(paths)
+}
+
+fn swap_file_metadata(path: &std::path::Path) -> Result<Option<fs::Metadata>, String> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.file_type().is_file() && metadata.uid() == 0 => Ok(Some(metadata)),
+        Ok(_) => Err("The ARG swap path is not a regular file owned by root.".to_owned()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(format!("Could not inspect the ARG swap file: {error}")),
+    }
+}
+
+fn swap_disk_available_bytes() -> Option<u64> {
+    let path = std::ffi::CString::new(ARG_SWAP_DIRECTORY).ok()?;
+    let mut stats = unsafe { std::mem::zeroed::<libc::statvfs>() };
+    if unsafe { libc::statvfs(path.as_ptr(), &mut stats) } != 0 {
+        return None;
+    }
+    Some((stats.f_bavail as u64).saturating_mul(stats.f_frsize as u64))
+}
+
+fn swap_status_data() -> Result<Value, String> {
+    let (_, managed_path) = read_arg_swap_fstab()?;
+    let active_paths = active_arg_swap_paths()?;
+    let managed_metadata = managed_path
+        .as_deref()
+        .map(swap_file_metadata)
+        .transpose()?
+        .flatten();
+    if managed_path.is_some() && managed_metadata.is_none() {
+        return Err("The ARG swap file recorded in /etc/fstab is missing; repair the entry before managing Swap.".to_owned());
+    }
+    let memory = metrics::meminfo();
+    let system_swap_total_kib = memory.get("SwapTotal").copied().unwrap_or(0);
+    let system_swap_free_kib = memory
+        .get("SwapFree")
+        .copied()
+        .unwrap_or(0)
+        .min(system_swap_total_kib);
+    let managed_size_mib = managed_metadata
+        .as_ref()
+        .map(|metadata| metadata.len() / (1024 * 1024))
+        .unwrap_or(0);
+    let managed_active = managed_path
+        .as_ref()
+        .is_some_and(|path| active_paths.iter().any(|active| active == path));
+    Ok(json!({
+        "managed_size_mib": managed_size_mib,
+        "managed_active": managed_active,
+        "managed_path": managed_path.as_ref().map(|path| path.to_string_lossy()),
+        "active_managed_paths": active_paths.iter().map(|path| path.to_string_lossy().to_string()).collect::<Vec<_>>(),
+        "system_swap_total_kib": system_swap_total_kib,
+        "system_swap_used_kib": system_swap_total_kib.saturating_sub(system_swap_free_kib),
+        "disk_available_bytes": swap_disk_available_bytes()
+    }))
+}
+
+fn swap_command(action: &str, path: &std::path::Path) -> Result<(), String> {
+    let mut command = if action == "swapoff" {
+        let mut command = std::process::Command::new("timeout");
+        command.args(["--signal=TERM", "--kill-after=10s", "1800", action]);
+        command
+    } else {
+        std::process::Command::new(action)
+    };
+    let output = command
+        .arg(path)
+        .output()
+        .map_err(|error| format!("Could not run {action}: {error}"))?;
+    if output.status.success() {
+        Ok(())
+    } else {
+        let detail = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+        Err(if detail.is_empty() {
+            format!("{action} failed for the managed swap file.")
+        } else {
+            format!("{action} failed: {detail}")
+        })
+    }
+}
+
+fn updated_swap_fstab(contents: &str, managed_path: Option<&std::path::Path>) -> String {
+    let lines: Vec<&str> = contents
+        .lines()
+        .filter(|line| !line.contains(ARG_SWAP_FSTAB_MARKER))
+        .collect();
+    let mut next = lines.join("\n");
+    if let Some(path) = managed_path {
+        if !next.is_empty() {
+            next.push('\n');
+        }
+        next.push_str(&format!(
+            "{} none swap sw 0 0 {}",
+            path.display(),
+            ARG_SWAP_FSTAB_MARKER
+        ));
+    }
+    if !next.is_empty() {
+        next.push('\n');
+    }
+    next
+}
+
+fn execute_swap_status() -> Value {
+    match swap_status_data() {
+        Ok(data) => json!({"ok":true,"data":data}),
+        Err(error) => json!({"ok":false,"error":error}),
+    }
+}
+
+fn execute_swap_set(request: &Value) -> Value {
+    let Some(size_mib) = request["size_mib"].as_u64() else {
+        return json!({"ok":false,"error":"Swap size must be an unsigned integer."});
+    };
+    if size_mib > 16 * 1024 || (size_mib != 0 && (size_mib < 256 || !size_mib.is_multiple_of(256)))
+    {
+        return json!({"ok":false,"error":"Swap size must be zero or a multiple of 256 MiB up to 16 GiB."});
+    }
+    match set_arg_swap_size(size_mib) {
+        Ok(data) => json!({"ok":true,"data":data}),
+        Err(error) => json!({"ok":false,"error":error}),
+    }
+}
+
+fn set_arg_swap_size(size_mib: u64) -> Result<Value, String> {
+    let directory = std::path::Path::new(ARG_SWAP_DIRECTORY);
+    let parent = directory
+        .parent()
+        .ok_or("ARG's Swap directory has no parent")?;
+    let parent_metadata = fs::symlink_metadata(parent)
+        .map_err(|error| format!("Could not inspect /var/lib: {error}"))?;
+    if !parent_metadata.file_type().is_dir() || parent_metadata.uid() != 0 {
+        return Err("/var/lib must be a real directory owned by root.".to_owned());
+    }
+    if fs::symlink_metadata(directory).is_err() {
+        let mut builder = fs::DirBuilder::new();
+        builder.mode(0o700);
+        builder
+            .create(directory)
+            .map_err(|error| format!("Could not prepare ARG's Swap directory: {error}"))?;
+    }
+    let directory_metadata = fs::symlink_metadata(directory).map_err(|error| error.to_string())?;
+    if !directory_metadata.file_type().is_dir() || directory_metadata.uid() != 0 {
+        return Err("ARG's Swap directory must be a real directory owned by root.".to_owned());
+    }
+    fs::set_permissions(directory, fs::Permissions::from_mode(0o700))
+        .map_err(|error| format!("Could not secure ARG's Swap directory: {error}"))?;
+    let (old_fstab, old_path) = read_arg_swap_fstab()?;
+    let active_paths = active_arg_swap_paths()?;
+    if active_paths
+        .iter()
+        .any(|path| old_path.as_ref() != Some(path))
+    {
+        return Err("An ARG-named swap file is active but is not the single entry recorded in /etc/fstab; refusing to change it automatically.".to_owned());
+    }
+    let old_metadata = old_path
+        .as_deref()
+        .map(swap_file_metadata)
+        .transpose()?
+        .flatten();
+    if old_path.is_some() && old_metadata.is_none() {
+        return Err("The ARG swap file recorded in /etc/fstab is missing.".to_owned());
+    }
+    let old_is_active = old_path
+        .as_ref()
+        .is_some_and(|path| active_paths.iter().any(|active| active == path));
+    let old_size_mib = old_metadata
+        .as_ref()
+        .map(|metadata| metadata.len() / (1024 * 1024))
+        .unwrap_or(0);
+
+    if size_mib == old_size_mib {
+        if size_mib == 0 || old_is_active {
+            return swap_status_data();
+        }
+        swap_command(
+            "swapon",
+            old_path
+                .as_deref()
+                .ok_or("The managed swap path is missing")?,
+        )?;
+        return swap_status_data();
+    }
+
+    if size_mib == 0 {
+        if let Some(path) = old_path.as_deref() {
+            if old_is_active {
+                swap_command("swapoff", path).map_err(|error| format!("Could not safely disable the managed Swap; the previous configuration was kept. {error}"))?;
+            }
+            if let Err(error) = atomic_root_file(
+                std::path::Path::new("/etc/fstab"),
+                updated_swap_fstab(&old_fstab, None).as_bytes(),
+                0o644,
+            ) {
+                if old_is_active {
+                    let _ = swap_command("swapon", path);
+                }
+                return Err(format!("Could not update /etc/fstab: {error}"));
+            }
+            fs::remove_file(path).map_err(|error| {
+                format!("Swap was disabled but its file could not be removed: {error}")
+            })?;
+        }
+        return swap_status_data();
+    }
+
+    let bytes = size_mib
+        .checked_mul(1024 * 1024)
+        .ok_or("Swap size is too large")?;
+    let available = swap_disk_available_bytes()
+        .ok_or("Could not determine free space on ARG's data filesystem")?;
+    const REQUIRED_FREE_AFTER_CREATE: u64 = 512 * 1024 * 1024;
+    if available < bytes.saturating_add(REQUIRED_FREE_AFTER_CREATE) {
+        return Err(format!(
+            "Not enough free disk space. Need {} plus 512 MiB free; available: {}.",
+            bytes, available
+        ));
+    }
+    let name = format!("arg-swap-{size_mib}-{}.swap", token());
+    let new_path = directory.join(name);
+    let swap_file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&new_path)
+        .map_err(|error| format!("Could not create the new Swap file: {error}"))?;
+    drop(swap_file);
+    let bytes_arg = bytes.to_string();
+    let allocated = std::process::Command::new("fallocate")
+        .arg("-l")
+        .arg(&bytes_arg)
+        .arg(&new_path)
+        .output();
+    let allocated = match allocated {
+        Ok(output) if output.status.success() => Ok(()),
+        Ok(output) => Err(String::from_utf8_lossy(&output.stderr).trim().to_owned()),
+        Err(error) => Err(error.to_string()),
+    };
+    if let Err(error) = allocated {
+        let _ = fs::remove_file(&new_path);
+        return Err(format!("Could not reserve disk space for Swap: {error}"));
+    }
+    if let Err(error) = fs::set_permissions(&new_path, fs::Permissions::from_mode(0o600)) {
+        let _ = fs::remove_file(&new_path);
+        return Err(format!("Could not secure the new Swap file: {error}"));
+    }
+    let output = std::process::Command::new("mkswap").arg(&new_path).output();
+    match output {
+        Ok(output) if output.status.success() => {}
+        Ok(output) => {
+            let _ = fs::remove_file(&new_path);
+            return Err(format!(
+                "Could not initialize the Swap file: {}",
+                String::from_utf8_lossy(&output.stderr).trim()
+            ));
+        }
+        Err(error) => {
+            let _ = fs::remove_file(&new_path);
+            return Err(format!("Could not run mkswap: {error}"));
+        }
+    }
+    if let Err(error) = swap_command("swapon", &new_path) {
+        let _ = fs::remove_file(&new_path);
+        return Err(format!("The new Swap file could not be activated; the existing configuration was kept. {error}"));
+    }
+    if let Some(path) = old_path.as_deref() {
+        if old_is_active {
+            if let Err(error) = swap_command("swapoff", path) {
+                let rollback = swap_command("swapoff", &new_path);
+                if rollback.is_ok() {
+                    let _ = fs::remove_file(&new_path);
+                }
+                return Err(format!("The old Swap could not be disabled safely, so the previous configuration was kept. {error}"));
+            }
+        }
+    }
+    if let Err(error) = atomic_root_file(
+        std::path::Path::new("/etc/fstab"),
+        updated_swap_fstab(&old_fstab, Some(&new_path)).as_bytes(),
+        0o644,
+    ) {
+        let old_reactivated = match (old_path.as_deref(), old_is_active) {
+            (Some(path), true) => swap_command("swapon", path).is_ok(),
+            _ => true,
+        };
+        let new_disabled = swap_command("swapoff", &new_path).is_ok();
+        if new_disabled {
+            let _ = fs::remove_file(&new_path);
+        }
+        return Err(if old_reactivated && new_disabled {
+            format!("Could not update /etc/fstab; the old Swap configuration was restored. {error}")
+        } else {
+            format!("Could not update /etc/fstab and automatic rollback was incomplete. Keep the server running and inspect active Swap before retrying. {error}")
+        });
+    }
+    if let Some(path) = old_path {
+        fs::remove_file(path).map_err(|error| {
+            format!("New Swap is active, but the old inactive file could not be removed: {error}")
+        })?;
+    }
+    swap_status_data()
+}
+
 fn execute_privileged_request(request: &Value) -> Value {
     let action = match request["action"].as_str() {
         Some("status") => "status",
+        Some("swap-status") => "swap-status",
+        Some("swap-set") => "swap-set",
         Some("delete-line") => "delete-line",
         Some("install") => "install",
         Some("enable") => "enable",
@@ -4401,6 +4881,12 @@ fn execute_privileged_request(request: &Value) -> Value {
         Some("s3-mount-status") => "s3-mount-status",
         _ => return json!({"ok":false,"error":"Unsupported privileged action"}),
     };
+    if action == "swap-status" {
+        return execute_swap_status();
+    }
+    if action == "swap-set" {
+        return execute_swap_set(request);
+    }
     if action == "terminal-root-start" {
         return match start_root_terminal(request) {
             Ok(pid) => json!({"ok":true,"pid":pid}),
@@ -5722,8 +6208,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let app = routes::router(state);
     let tls_cert = env::var("ARG_TLS_CERT").ok();
     let tls_key = env::var("ARG_TLS_KEY").ok();
-    let bind = env::var("ARG_BIND")
-        .unwrap_or_else(|_| format!("127.0.0.1:{PANEL_HTTP_PORT}"));
+    let bind = env::var("ARG_BIND").unwrap_or_else(|_| format!("127.0.0.1:{PANEL_HTTP_PORT}"));
     let addr: SocketAddr = bind.parse()?;
     let http_addr = http_listener_addr(addr, tls_cert.is_some() && tls_key.is_some());
     println!("ARG listening at http://{http_addr}");

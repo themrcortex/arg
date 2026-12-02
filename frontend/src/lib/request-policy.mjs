@@ -5,6 +5,7 @@ export function requestTimeoutMs(path) {
   if (/(?:^|\/)(?:upload|download)(?:\/|$)/.test(route) && /(?:^|\/)(?:s3|files?|backups?)(?:\/|$)/.test(route)) {
     return 15 * 60 * 1000
   }
+  if (/^system\/swap(?:\/|$)/.test(route)) return 35 * 60 * 1000
   if (/^nginx\/sites\/[^/]+\/ssl(?:\/|$)/.test(route)
     || /^nginx\/action(?:\/|$)/.test(route)
     || /^(?:mysql|firewall)\/install(?:\/|$)/.test(route)
