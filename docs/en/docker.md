@@ -79,13 +79,14 @@ When creating a container, optional CPU and memory limits are enforced by Docker
 
 ### Host cleanup and space estimates
 
-The standalone **Server optimization** page in the sidebar reports Docker's reclaimable estimates from `docker system df` for build cache, images, and stopped containers. It separately measures inactive ARG cache, archived journal data, old rotated log files, and downloaded APT packages. Values are approximate: shared layers, sparse files, and measurement timing can change the actual space reclaimed. Potentially unused Docker volumes are excluded from automatic cleanup totals.
+The standalone **Server optimization** page in the sidebar reports Docker's reclaimable estimates from `docker system df` for build cache, images, and stopped containers. It separately measures inactive ARG S3 cache, ARG's Rust/Cargo build output under `/opt/arg/source/target`, archived journal data, old rotated log files, and downloaded APT packages. Values are approximate: shared layers, sparse files, and measurement timing can change the actual space reclaimed. Potentially unused Docker volumes are excluded from automatic cleanup totals.
 
 - Pruning build cache can make later builds slower.
+- Removing ARG's Cargo target cache keeps the installed binary and source intact, but the next source update must rebuild its artifacts. ARG serializes this cleanup against updates.
 - Removing unused images may require a new pull before a later run.
 - Stopped containers are removed; their attached volumes are kept.
 - ARG cache cleanup only removes cache directories for unmounted S3 mounts. ARG mount state and `/proc/self/mountinfo` protect active mounts; removed cache is recreated as needed.
 - Log cleanup supports 7, 30, or 90 days and targets archived journals and rotated files. Current logs are retained.
 - APT cleanup removes downloaded package archives without uninstalling packages.
 
-Review the estimate and confirm each cleanup separately. Operations are recorded in the audit log. Review consumers and back up data before using `docker volume prune`; volume cleanup remains a separate action on the Volumes tab.
+Use **Full optimization** in the page header to run Docker cleanup, inactive ARG S3 cache cleanup, old-log cleanup, APT cache cleanup, and ARG Cargo cache cleanup as one confirmed operation. Its report lists successful and failed steps; cleanup can be partial if a service is unavailable. It preserves named volumes, running containers, ARG source, installed binaries, settings, and the database. The same actions remain available individually. Review consumers and back up data before using `docker volume prune`; volume cleanup remains a separate action on the Volumes tab.

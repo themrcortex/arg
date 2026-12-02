@@ -106,7 +106,7 @@ pub(super) async fn docker_operation(
         let db = state.lock().unwrap();
         require_admin(&db, &headers)?.username
     };
-    let protected_cache_mount_ids = if input.action == "arg-cache-prune" {
+    let protected_cache_mount_ids = if ["arg-cache-prune", "optimization-full"].contains(&input.action.as_str()) {
         let db = state.lock().unwrap();
         let mut statement = db
             .prepare("SELECT id FROM s3_mounts WHERE status != 'unmounted'")
@@ -176,6 +176,8 @@ pub(super) async fn docker_operation(
         "arg-cache-prune",
         "server-logs-prune",
         "apt-cache-clean",
+        "arg-build-cache-prune",
+        "optimization-full",
     ];
     if !allowed.contains(&input.action.as_str()) {
         return Err(error(
@@ -199,6 +201,8 @@ pub(super) async fn docker_operation(
         "arg-cache-prune",
         "server-logs-prune",
         "apt-cache-clean",
+        "arg-build-cache-prune",
+        "optimization-full",
         "stop",
         "restart",
         "disable",
@@ -212,8 +216,12 @@ pub(super) async fn docker_operation(
             "Confirm this Docker operation before continuing",
         ));
     }
-    let _update_guard = UPDATE_OPERATION_GATE.read().await;
-    if input.action == "server-logs-prune" && ![7, 30, 90].contains(&input.retention_days) {
+    let _update_guard = if ["arg-build-cache-prune", "optimization-full"].contains(&input.action.as_str()) {
+        UPDATE_OPERATION_GATE.write().await
+    } else {
+        UPDATE_OPERATION_GATE.read().await
+    };
+    if ["server-logs-prune", "optimization-full"].contains(&input.action.as_str()) && ![7, 30, 90].contains(&input.retention_days) {
         return Err(error(StatusCode::BAD_REQUEST, "مدت نگه‌داری لاگ معتبر نیست."));
     }
     let result = privileged_request_async(json!({"action":"docker-operation","operation":input.action,"target":input.target,"name":input.name,"image":input.image,"ports":input.ports,"env":input.env,"network":input.network,"restart":input.restart,"compose_file":input.compose_file,"context_path":input.context_path,"command":input.command,"confirmed":input.confirmed,"application_id":input.application_id,"memory_limit_mb":input.memory_limit_mb,"cpu_limit":input.cpu_limit,"internal":input.internal,"retention_days":input.retention_days,"protected_cache_mount_ids":protected_cache_mount_ids})).await?;
@@ -462,6 +470,9 @@ pub(super) fn execute_docker_operation(request: &Value) -> Value {
     let name = request["name"].as_str().unwrap_or_default();
     let image = request["image"].as_str().unwrap_or_default();
     let application_id = request["application_id"].as_str();
+    if operation == "optimization-full" {
+        return execute_full_optimization(request);
+    }
     let mut args: Vec<String> = Vec::new();
     match operation {
         "install" => {
@@ -798,6 +809,7 @@ pub(super) fn execute_docker_operation(request: &Value) -> Value {
         "arg-cache-prune" => return prune_arg_cache(request),
         "server-logs-prune" => return prune_server_logs(request),
         "apt-cache-clean" => return clean_apt_cache(request),
+        "arg-build-cache-prune" => return prune_arg_build_cache(request),
         "compose-up" | "compose-down" | "compose-pull" => {
             if operation == "compose-down" && !confirmed {
                 return json!({"ok":false,"error":"Confirmation required"});
@@ -874,7 +886,8 @@ pub(super) fn execute_docker_optimization_status(request: &Value) -> Value {
             "retention_days": retention_days,
             "error": journal_error.unwrap_or_default()
         },
-        "apt_cache_bytes": directory_size(std::path::Path::new("/var/cache/apt/archives"))
+        "apt_cache_bytes": directory_size(std::path::Path::new("/var/cache/apt/archives")),
+        "arg_build_cache_bytes": arg_build_cache_size()
     });
     json!({"ok":true,"data":data})
 }
@@ -1002,6 +1015,89 @@ fn prune_arg_cache(request: &Value) -> Value {
         }
     }
     json!({"ok":true,"stdout":format!("پاک‌سازی Cacheهای S3 بلااستفادهٔ ARG انجام شد.\nپوشه‌های حذف‌شده: {removed_directories}\nحجم تقریبی آزادشده: {}", format_bytes(removed_bytes))})
+}
+
+fn prune_arg_build_cache(request: &Value) -> Value {
+    if request["confirmed"].as_bool() != Some(true) {
+        return json!({"ok":false,"error":"Confirmation required"});
+    }
+    if std::path::Path::new("/run/arg-update-in-progress").exists() {
+        return json!({"ok":false,"error":"به‌روزرسانی ARG در حال اجراست؛ Cache ساخت پاک نشد."});
+    }
+    let source = std::path::Path::new("/opt/arg/source");
+    let target = source.join("target");
+    if !std::fs::symlink_metadata(source).is_ok_and(|metadata| metadata.file_type().is_dir()) {
+        return json!({"ok":false,"error":"مسیر سورس ARG در دسترس نیست؛ Cache پاک نشد."});
+    }
+    let Ok(metadata) = std::fs::symlink_metadata(&target) else {
+        return json!({"ok":true,"stdout":"Cache ساخت ARG وجود نداشت؛ تغییری لازم نبود."});
+    };
+    if !metadata.file_type().is_dir() {
+        return json!({"ok":false,"error":"مسیر Cache ساخت ARG پوشهٔ واقعی نیست؛ برای ایمنی پاک نشد."});
+    }
+    let bytes = directory_size(&target);
+    match std::fs::remove_dir_all(&target) {
+        Ok(()) => json!({"ok":true,"stdout":format!("Cache ساخت Rust/Cargo پاک شد.\nحجم تقریبی آزادشده: {}", format_bytes(bytes))}),
+        Err(error) => json!({"ok":false,"error":format!("پاک‌کردن Cache ساخت ARG ناموفق بود: {error}")}),
+    }
+}
+
+fn arg_build_cache_size() -> u64 {
+    let source = std::path::Path::new("/opt/arg/source");
+    let target = source.join("target");
+    if std::fs::symlink_metadata(source).is_ok_and(|metadata| metadata.file_type().is_dir())
+        && std::fs::symlink_metadata(&target).is_ok_and(|metadata| metadata.file_type().is_dir())
+    {
+        directory_size(&target)
+    } else {
+        0
+    }
+}
+
+fn execute_full_optimization(request: &Value) -> Value {
+    if request["confirmed"].as_bool() != Some(true) {
+        return json!({"ok":false,"error":"Confirmation required"});
+    }
+    let retention_days = request["retention_days"].as_u64().unwrap_or(30);
+    if ![7, 30, 90].contains(&retention_days) {
+        return json!({"ok":false,"error":"مدت نگه‌داری لاگ معتبر نیست."});
+    }
+    let confirmed = json!({"confirmed":true});
+    let mut report = Vec::new();
+    let mut failures = Vec::new();
+
+    let mut docker = std::process::Command::new("docker");
+    docker.args(["system", "prune", "-af"]);
+    record_cleanup_result("Docker (build cache، imageهای بلااستفاده، کانتینرهای متوقف و شبکه‌های خالی؛ بدون Volume)", command_result(&mut docker), &mut report, &mut failures);
+
+    let mut arg_cache_request = confirmed.clone();
+    arg_cache_request["protected_cache_mount_ids"] = request["protected_cache_mount_ids"].clone();
+    record_cleanup_value("Cache غیرفعال ARG S3", prune_arg_cache(&arg_cache_request), &mut report, &mut failures);
+    let mut logs_request = confirmed.clone();
+    logs_request["retention_days"] = json!(retention_days);
+    record_cleanup_value("لاگ‌های قدیمی سیستم", prune_server_logs(&logs_request), &mut report, &mut failures);
+    record_cleanup_value("Cache بسته‌های APT", clean_apt_cache(&confirmed), &mut report, &mut failures);
+    record_cleanup_value("Cache ساخت ARG Rust/Cargo", prune_arg_build_cache(&confirmed), &mut report, &mut failures);
+
+    let summary = format!("بهینه‌سازی کامل انجام شد.\n{}\n{}", report.join("\n"), if failures.is_empty() { "همهٔ مراحل موفق بودند.".to_owned() } else { format!("مراحل ناموفق: {}", failures.join("، ")) });
+    json!({"ok":true,"stdout":summary})
+}
+
+fn record_cleanup_result(label: &str, result: Result<(bool, String), String>, report: &mut Vec<String>, failures: &mut Vec<String>) {
+    match result {
+        Ok((true, output)) => report.push(format!("✓ {label}: {}", output.trim())),
+        Ok((false, output)) => { report.push(format!("✗ {label}: {}", output.trim())); failures.push(label.to_owned()); }
+        Err(error) => { report.push(format!("✗ {label}: {error}")); failures.push(label.to_owned()); }
+    }
+}
+
+fn record_cleanup_value(label: &str, result: Value, report: &mut Vec<String>, failures: &mut Vec<String>) {
+    if result["ok"] == true {
+        report.push(format!("✓ {label}: {}", result["stdout"].as_str().unwrap_or("انجام شد.")));
+    } else {
+        report.push(format!("✗ {label}: {}", result["error"].as_str().unwrap_or("ناموفق")));
+        failures.push(label.to_owned());
+    }
 }
 
 fn clean_apt_cache(request: &Value) -> Value {

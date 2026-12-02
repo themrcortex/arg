@@ -20,7 +20,7 @@ type DockerNetworkMember = { id: string; name: string; ipv4?: string; ipv6?: str
 type DockerNetwork = { id: string; name: string; driver: string; scope: string; internal?: boolean; containers?: DockerNetworkMember[]; details_available?: boolean }
 type DockerVolume = { name: string; driver: string; mountpoint: string }
 type DockerData = { installed: boolean; active: boolean; version: string; server_version?: string; compose_version?: string; compose_projects?: Array<{ Name?: string; Status?: string; ConfigFiles?: string }>; containers: DockerContainer[]; images: DockerImage[]; networks: DockerNetwork[]; volumes: DockerVolume[]; error?: string }
-type OptimizationData = { measured_at: number; docker: { available: boolean; build_cache_bytes: number; images_bytes: number; containers_bytes: number; volumes_bytes: number; error: string }; arg_cache: { reclaimable_bytes: number; protected_mounts: number }; logs: { journal_bytes: number; journal_reclaimable_bytes: number; rotated_reclaimable_bytes: number; retention_days: number; error: string }; apt_cache_bytes: number }
+type OptimizationData = { measured_at: number; docker: { available: boolean; build_cache_bytes: number; images_bytes: number; containers_bytes: number; volumes_bytes: number; error: string }; arg_cache: { reclaimable_bytes: number; protected_mounts: number }; logs: { journal_bytes: number; journal_reclaimable_bytes: number; rotated_reclaimable_bytes: number; retention_days: number; error: string }; apt_cache_bytes: number; arg_build_cache_bytes: number }
 type Heading = (props: { title: string; description: string; action?: ReactNode }) => ReactNode
 type DockerApp = { id: string; name: string; source_type: string }
 
@@ -105,7 +105,7 @@ export function DockerPage({ Heading, notify, optimizationOnly = false }: Docker
       ? `این کانتینر${ownerApp ? ` متعلق به اپلیکیشن «${ownerApp.name}»` : ' تحت مدیریت اپلیکیشن‌منیجر'} است. تغییر دستی ممکن است با Deploy یا تنظیمات بعدی اپلیکیشن بازنویسی شود${ownerApp ? `؛ مدیریت اپ: #/apps?app=${ownerApp.id}` : ''}.`
       : ''
     const confirmationText = [ownershipWarning, confirmation].filter(Boolean).join('\n\n')
-    if (confirmationText && !alreadyConfirmed && !await confirm({ title: `تأیید عملیات Docker: ${action}`, description: confirmationText, destructive: /remove|prune|down|uninstall|clean/i.test(action), confirmLabel: 'تأیید و اجرا' })) return false
+    if (confirmationText && !alreadyConfirmed && !await confirm({ title: action === 'optimization-full' ? 'تأیید بهینه‌سازی کامل سرور' : `تأیید عملیات Docker: ${action}`, description: confirmationText, destructive: /remove|prune|down|uninstall|clean|optimization-full/i.test(action), confirmLabel: 'تأیید و اجرا' })) return false
     setBusy(action); setError(''); setOutput('')
     try {
       const result = await api<{ output: string }>('docker/action', { method: 'POST', body: JSON.stringify({ action, ...payload, confirmed: !!confirmationText }) })
@@ -113,7 +113,7 @@ export function DockerPage({ Heading, notify, optimizationOnly = false }: Docker
       setOutput(result.output || 'Operation completed successfully.')
       notify(`عملیات Docker (${action}) انجام شد.`)
       if (!optimizationOnly) await load(true)
-      if (action.includes('prune') || action === 'apt-cache-clean') await loadOptimization()
+      if (action.includes('prune') || action === 'apt-cache-clean' || action === 'optimization-full') await loadOptimization()
       return true
     } catch (cause) {
       const message = cause instanceof Error ? cause.message : 'عملیات Docker ناموفق بود.'
@@ -139,7 +139,7 @@ export function DockerPage({ Heading, notify, optimizationOnly = false }: Docker
   if (loading) return <><Heading title="مدیریت Docker" description="در حال بررسی سرویس Docker و منابع کانتینری سرور…"/><div className="mb-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">{Array.from({ length: 4 }, (_, index) => <Skeleton key={index} className="h-24 rounded-2xl"/>)}</div><Skeleton className="h-80 rounded-2xl"/></>
 
   if (optimizationOnly) return <>
-    <Heading title="بهینه‌سازی سرور" description="فضای قابل‌بازیابی Docker و فایل‌های میزبان را بررسی و پاک‌سازی‌ها را جداگانه مدیریت کن." action={<Button size="sm" variant="outline" disabled={refreshing || optimizationLoading || !!busy} onClick={() => { setRefreshing(true); void Promise.all([load(true), loadOptimization()]).finally(() => setRefreshing(false)) }}><RefreshCw size={14} className={refreshing || optimizationLoading ? 'animate-spin' : ''}/>محاسبهٔ دوباره</Button>}/>
+    <Heading title="بهینه‌سازی سرور" description="فضای قابل‌بازیابی Docker و فایل‌های میزبان را بررسی و پاک‌سازی‌ها را مدیریت کن." action={<div className="flex flex-wrap gap-2"><Button size="sm" disabled={refreshing || optimizationLoading || !!busy || !optimization} onClick={() => void run('optimization-full', { retention_days: retentionDays }, `پاک‌سازی کامل سرور اجرا شود؟ این کار Cache ساخت Docker و ARG، Imageها و کانتینرهای متوقف، شبکه‌های خالی، Cache بلااستفادهٔ S3، لاگ‌های قدیمی‌تر از ${retentionDays} روز و بسته‌های دانلودشدهٔ APT را پاک می‌کند. Volumeها و دادهٔ کانتینرهای در حال اجرا حفظ می‌شوند. پاک‌کردن Cache ساخت ARG باعث می‌شود Build بعدی از سورس زمان بیشتری ببرد.`)}><Sparkles size={14}/>{busy === 'optimization-full' ? 'در حال بهینه‌سازی…' : 'بهینه‌سازی کامل'}{busy === 'optimization-full' && <LoaderCircle size={14} className="animate-spin"/>}</Button><Button size="sm" variant="outline" disabled={refreshing || optimizationLoading || !!busy} onClick={() => { setRefreshing(true); void Promise.all([load(true), loadOptimization()]).finally(() => setRefreshing(false)) }}><RefreshCw size={14} className={refreshing || optimizationLoading ? 'animate-spin' : ''}/>محاسبهٔ دوباره</Button></div>}/>
     {error && <Alert className="mb-4 border-amber-300/20 bg-amber-300/[.04]"><CircleAlert size={15}/><AlertDescription>{error}</AlertDescription></Alert>}
     <DockerOptimizationPanel optimization={optimization} loading={optimizationLoading} error={optimizationError} retentionDays={retentionDays} setRetentionDays={setRetentionDays} refresh={loadOptimization} run={run} busy={busy} dockerReady={ready}/>
     {output && <Card className="mt-5"><CardHeader className="pb-2"><CardTitle className="text-sm">گزارش آخرین عملیات</CardTitle></CardHeader><CardContent><pre className="max-h-56 overflow-auto whitespace-pre-wrap break-words rounded-xl bg-[#090d12] p-3 text-left font-mono text-xs text-muted-foreground" dir="ltr">{output}</pre></CardContent></Card>}
@@ -211,7 +211,7 @@ type OptimizationPanelProps = {
 function DockerOptimizationPanel({ optimization, loading, error, retentionDays, setRetentionDays, refresh, run, busy, dockerReady }: OptimizationPanelProps) {
   const dockerCanPrune = dockerReady && optimization?.docker.available === true
   const totalEstimate = optimization
-    ? optimization.docker.build_cache_bytes + optimization.docker.images_bytes + optimization.docker.containers_bytes + optimization.arg_cache.reclaimable_bytes + optimization.logs.journal_reclaimable_bytes + optimization.logs.rotated_reclaimable_bytes + optimization.apt_cache_bytes
+    ? optimization.docker.build_cache_bytes + optimization.docker.images_bytes + optimization.docker.containers_bytes + optimization.arg_cache.reclaimable_bytes + optimization.logs.journal_reclaimable_bytes + optimization.logs.rotated_reclaimable_bytes + optimization.apt_cache_bytes + optimization.arg_build_cache_bytes
     : 0
   const runAction = (action: string, message: string, payload: Record<string, unknown> = {}) => void run(action, payload, message)
   return <section className="space-y-4" aria-label="بهینه‌سازی مصرف فضای سرور">
@@ -223,6 +223,7 @@ function DockerOptimizationPanel({ optimization, loading, error, retentionDays, 
       <CardContent className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <MetricCard label="برآورد کل قابل آزادسازی" value={optimization ? formatBytes(totalEstimate) : '—'} detail={optimization ? `زمان محاسبه: ${new Date(optimization.measured_at * 1000).toLocaleString('fa-IR')}` : 'در انتظار اندازه‌گیری'} icon={<HardDrive size={18}/>} tone="teal" direction="rtl"/>
         <MetricCard label="Docker build cache" value={optimization ? formatBytes(optimization.docker.build_cache_bytes) : '—'} detail="فقط لایه‌های Build بلااستفاده" icon={<Box size={18}/>} tone="blue" direction="rtl"/>
+        <MetricCard label="Cache ساخت ARG" value={optimization ? formatBytes(optimization.arg_build_cache_bytes) : '—'} detail="خروجی Cargo در /opt/arg/source/target" icon={<FileCode2 size={18}/>} tone="copper" direction="rtl"/>
         <MetricCard label="Cache غیرفعال ARG" value={optimization ? formatBytes(optimization.arg_cache.reclaimable_bytes) : '—'} detail={`Cacheهای mount غیرفعال · ${optimization?.arg_cache.protected_mounts || 0} mount فعال محافظت می‌شود`} icon={<Database size={18}/>} tone="copper" direction="rtl"/>
         <MetricCard label="لاگ قدیمی سرور" value={optimization ? formatBytes(optimization.logs.journal_reclaimable_bytes + optimization.logs.rotated_reclaimable_bytes) : '—'} detail={`قدیمی‌تر از ${retentionDays} روز`} icon={<Activity size={18}/>} tone="warning" direction="rtl"/>
       </CardContent>
@@ -232,6 +233,7 @@ function DockerOptimizationPanel({ optimization, loading, error, retentionDays, 
     {optimization?.logs.error && <p className="text-[10px] text-muted-foreground">خواندن اندازهٔ Journal ممکن نشد: {optimization.logs.error}</p>}
     <div className="grid gap-3 lg:grid-cols-2">
       <OptimizationActionCard title="پاک‌سازی Build Cache داکر" description="لایه‌های Build بلااستفاده حذف می‌شوند. کانتینرها و Imageهای فعال دست‌نخورده می‌مانند؛ Build بعدی ممکن است طولانی‌تر شود." bytes={optimization?.docker.build_cache_bytes || 0} icon={Box} disabled={!dockerCanPrune || !!busy} onClick={() => runAction('docker-builder-prune', 'تمام Build cache بلااستفاده پاک شود؟ دادهٔ اجرایی کانتینرها حذف نمی‌شود؛ ساخت‌های بعدی ممکن است کندتر شوند.')} />
+      <OptimizationActionCard title="Cache ساخت ARG" description="فقط خروجی موقت Rust/Cargo در پوشهٔ build پاک می‌شود؛ سورس، باینری فعال، تنظیمات و دیتابیس باقی می‌مانند. Build بعدی از سورس طولانی‌تر خواهد بود." bytes={optimization?.arg_build_cache_bytes || 0} icon={FileCode2} disabled={!!busy || !optimization} onClick={() => runAction('arg-build-cache-prune', 'Cache ساخت ARG پاک شود؟ فقط /opt/arg/source/target حذف می‌شود و Build بعدی از سورس زمان بیشتری می‌برد.')} />
       <OptimizationActionCard title="Imageهای بلااستفاده" description="Imageهایی که به کانتینر موجود وابسته نیستند پاک می‌شوند؛ برای اجرای دوباره ممکن است لازم باشد از Registry دریافت شوند." bytes={optimization?.docker.images_bytes || 0} icon={Download} disabled={!dockerCanPrune || !!busy} onClick={() => runAction('image-prune', 'همهٔ Imageهای بلااستفاده حذف شوند؟ Imageهای موردنیاز برای اجرای مجدد باید دوباره دریافت شوند.')} />
       <OptimizationActionCard title="کانتینرهای متوقف‌شده" description="فقط کانتینرهای متوقف و لایهٔ قابل‌نوشتن آن‌ها حذف می‌شوند؛ Volumeهای متصل باقی می‌مانند." bytes={optimization?.docker.containers_bytes || 0} icon={Square} disabled={!dockerCanPrune || !!busy} onClick={() => runAction('docker-container-prune', 'تمام کانتینرهای متوقف‌شده حذف شوند؟ Volumeهای داده حفظ می‌شوند.')} />
       <OptimizationActionCard title="شبکه‌های بلااستفاده" description="شبکه‌هایی که هیچ کانتینری به آن‌ها وصل نیست حذف می‌شوند؛ این مورد فضای کمی آزاد می‌کند اما تنظیمات شبکهٔ باقی‌مانده را ساده می‌کند." bytes={0} icon={Network} disabled={!dockerCanPrune || !!busy} onClick={() => runAction('docker-network-prune', 'همهٔ شبکه‌های Docker بدون اتصال حذف شوند؟')} />
