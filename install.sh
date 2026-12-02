@@ -1078,11 +1078,26 @@ available_tls_port() {
   has ss || return 1
   local port
   for port in 443 8443 9443 10443; do
-    if ! ss -H -ltn "sport = :$port" 2>/dev/null | rg -q .; then
+    if ! ss -H -ltn "sport = :$port" 2>/dev/null | rg -q . \
+      && ! docker_tcp_port_is_published "$port"; then
       printf '%s\n' "$port"
       return 0
     fi
   done
+  return 1
+}
+
+docker_tcp_port_is_published() {
+  local requested_port="$1" container_port host_port
+  local -a container_ids=()
+  has docker || return 1
+  mapfile -t container_ids < <(docker ps -aq 2>/dev/null)
+  ((${#container_ids[@]} > 0)) || return 1
+
+  while read -r container_port host_port; do
+    [[ "$container_port" == */tcp && "$host_port" == "$requested_port" ]] && return 0
+  done < <(docker inspect --format '{{range $port, $bindings := .HostConfig.PortBindings}}{{range $bindings}}{{printf "%s %s\n" $port .HostPort}}{{end}}{{end}}' "${container_ids[@]}" 2>/dev/null)
+
   return 1
 }
 
