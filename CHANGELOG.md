@@ -1,5 +1,11 @@
 # ARG Change Log
 
+## v0.7.11-dev.1 — 2026-12-02
+
+### Development
+- Begin the next development line after stable v0.7.10.
+
+
 ## v0.7.10 — 2026-12-02
 
 ### Added
