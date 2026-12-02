@@ -1,15 +1,22 @@
 # ARG Change Log
 
-## v0.7.9-dev.21 — 2026-12-02
+## v0.7.9 — 2026-12-02
+
+### Added
+- Add managed application workflows for production and staging, persistent deployment drafts, runtime selection, release history, health checks, and rollback controls.
+- Add WordPress deployment support, scoped AI-agent MCP access, and administrator-approved deployment and root-command workflows.
+- Add Docker network topology, per-container resource controls, and server cleanup tools with reclaimable-space estimates.
+
+### Changed
+- Expand application, Nginx, S3, and node-management flows with safer deployment planning, runtime inventory, mesh diagnostics, and clearer status reporting.
+- Reserve panel HTTP/HTTPS listeners to ports `8282` and `8443`, reuse matching certificates safely, and support manual certificate paths without disturbing website TLS.
+- Align filesystem usage calculations with `df` and document Docker networking, cleanup behavior, and storage accounting in English and Persian.
 
 ### Fixed
-- Add working `sudo arg setup code` and `sudo arg setup-code` commands for retrieving the first-administrator setup code.
-- Restrict ARG listeners to HTTP `8282` and HTTPS `8443`, and detect Docker-published ports, including stopped containers, before using HTTPS.
-- Reuse valid matching Certbot certificates and preserve host-wide renewal timers and certificates when ARG is installed, configured, or removed.
-
-### Improved
-- Accept manually managed certificates from supported system and Caddy certificate directories, validate certificate identity and key pairing, and clearly document certificate renewal behavior.
-- Update Persian and English CLI, installation, settings, and troubleshooting guidance.
+- Allow local node disconnection when remote revocation is unavailable while preserving permission-denied safeguards.
+- Prevent Nginx reconciliation deadlocks and authorize Docker optimization status requests correctly.
+- Harden WordPress secret storage, deployment validation, and application Nginx configuration.
+- Provide working first-administrator setup-code CLI commands and preserve shared Certbot timers and certificate lineages.
 
 ## v0.7.9-dev.20 — 2026-11-14
 
