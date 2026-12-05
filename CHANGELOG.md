@@ -1,5 +1,11 @@
 # ARG Change Log
 
+## v0.7.12 — 2026-12-05
+
+### Fixed
+- Extend API deadlines for Docker cleanup, optimization estimates, package tasks, maintenance actions, and other synchronous server operations so the browser does not report failure while ARG is still working.
+- Normalize optional `/api/` prefixes when selecting route-specific deadlines.
+
 ## v0.7.11 — 2026-12-02
 
 ### Added
