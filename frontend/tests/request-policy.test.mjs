@@ -17,7 +17,7 @@ test('large transfers and backup operations receive longer route-specific deadli
 
 test('synchronous system operations are not reported as failed after the ordinary read deadline', () => {
   assert.equal(requestTimeoutMs('nginx/sites/example.test/ssl'), 900_000)
-  assert.equal(requestTimeoutMs('nginx/action'), 900_000)
+  assert.equal(requestTimeoutMs('nginx/action'), 2_100_000)
   assert.equal(requestTimeoutMs('packages'), 300_000)
   assert.equal(requestTimeoutMs('mysql/install'), 900_000)
 })
