@@ -1,5 +1,11 @@
 # ARG Change Log
 
+## v0.7.13-dev.2 — 2026-12-05
+
+### Development
+- Detect branch updates when the installed ARG binary is older than the remote branch, even if the source checkout already matches it.
+- Compare the latest main and development versions in the update selector and label which branch is newer.
+
 ## v0.7.13-dev.1 — 2026-12-05
 
 ### Development
