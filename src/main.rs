@@ -2982,6 +2982,13 @@ async fn update_status(branch: &str) -> Value {
         .get(2)
         .copied()
         .filter(|value| *value != "unknown");
+    // The source checkout can already point at the remote branch even when
+    // the running binary is older (for example after a failed or interrupted
+    // update). Compare the binary's embedded version as well as the checkout
+    // revision so a newly published branch version remains installable.
+    let installed_version = env!("CARGO_PKG_VERSION");
+    let update_available = local != remote
+        || remote_version.is_some_and(|version| version != installed_version);
     let release_available = match revisions.get(3).copied() {
         Some("true") => Some(true),
         Some("false") => Some(false),
@@ -2993,7 +3000,7 @@ async fn update_status(branch: &str) -> Value {
             "x86_64-unknown-linux-musl" | "aarch64-unknown-linux-musl"
         )
     });
-    json!({"status": if local == remote { "current" } else { "available" }, "local": &local[..7], "remote": &remote[..7], "local_version": env!("CARGO_PKG_VERSION"), "remote_version": remote_version, "release_available": release_available, "release_target": release_target, "branch": branch})
+    json!({"status": if update_available { "available" } else { "current" }, "local": &local[..7], "remote": &remote[..7], "local_version": installed_version, "remote_version": remote_version, "release_available": release_available, "release_target": release_target, "branch": branch})
 }
 async fn panel_update_status(
     State(state): State<AppState>,
