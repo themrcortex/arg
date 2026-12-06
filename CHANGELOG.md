@@ -6,6 +6,7 @@
 - Serialize ARG build-cache cleanup with the CLI and web updater, recover stale update reservations, and preserve active builds, mounted directories, source files, installed binaries and databases.
 - Report failed or incomplete cleanup operations accurately, refresh the estimates after partial cleanup, and show net root-filesystem space recovered.
 - Detect the current and legacy Docker cache retention flags.
+- Resolve the known documentation-site DOMPurify advisory and require dependency audits for the stable promotion.
 
 ### Changed
 - Full optimization now retains a 512 MB Docker build-cache target, preserving all images, containers, networks and volumes; destructive Docker cleanup remains a separate confirmed action.

@@ -6,7 +6,7 @@ permissions:
   contents: read
 concurrency:
   group: arg-stable-v0.7.13
-  cancel-in-progress: false
+  cancel-in-progress: true
 jobs:
   frontend:
     runs-on: ubuntu-24.04
@@ -26,6 +26,20 @@ jobs:
           npm run check
           npm run test:offline
           npm run build
+          npm audit --audit-level=moderate
+      - name: Patch and audit documentation dependencies
+        working-directory: docs-site
+        run: |
+          npm audit fix --package-lock-only --ignore-scripts --audit-level=moderate
+          npm audit --audit-level=moderate
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: audited-docs-lockfile
+          path: |
+            docs-site/package.json
+            docs-site/package-lock.json
+          if-no-files-found: error
+          retention-days: 1
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: canonical-frontend
@@ -51,6 +65,10 @@ jobs:
         with:
           name: canonical-frontend
           path: frontend/dist
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: audited-docs-lockfile
+          path: docs-site
       - name: Commit canonical frontend to release branch
         id: stage
         env:
@@ -63,13 +81,13 @@ jobs:
           test -s frontend/dist/index.html
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -A -- frontend/dist
+          git add -A -- frontend/dist docs-site/package.json docs-site/package-lock.json
           git rm --cached -- .github/workflows/release-promotion-v0.7.13.yml
           tree="$(git write-tree)"
           candidate="$(git commit-tree "$tree" -p f631915763008183098dee297eee85e0eaae3f0b -m 'release: ARG v0.7.13 with verified embedded frontend')"
-          test -z "$(git ls-remote origin refs/heads/release/v0.7.13-candidate)"
+          test -z "$(git ls-remote origin refs/heads/release/v0.7.13-verified)"
           gh auth setup-git
-          git push origin "$candidate:refs/heads/release/v0.7.13-candidate"
+          git push origin "$candidate:refs/heads/release/v0.7.13-verified"
           echo "sha=$candidate" >> "$GITHUB_OUTPUT"
   checks:
     needs: stage
@@ -105,7 +123,8 @@ jobs:
       - name: Documentation and helper tests
         run: |
           set -Eeuo pipefail
-          (cd docs-site && npm ci && npm run check && npm run build)
+          (cd docs-site && npm ci && npm audit --audit-level=moderate && npm run check && npm run build)
+          (cd frontend && npm audit --audit-level=moderate)
           bash scripts/tests/test-docs-content.sh
           bash -n install.sh scripts/update-helper.sh scripts/ufw-helper.sh scripts/bump-version.sh scripts/publish-release-tag.sh scripts/tests/test-release-artifact.sh
           for test in update-helper update-selection release-artifact ufw-helper public-ip-detection workflow-security secret-scan; do
@@ -116,6 +135,8 @@ jobs:
         run: |
           cargo test --locked
           cargo check --locked
+          cargo install cargo-audit --locked
+          cargo audit
   build:
     needs: stage
     strategy:
@@ -177,15 +198,17 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_SHA: ${{ needs.stage.outputs.sha }}
+          SOURCE_SHA: ${{ github.sha }}
         run: |
           set -Eeuo pipefail
           tag=v0.7.13
           main_before=00a79ed2ad52e9ec87e6863df861a09c7abc1576
           development_before=897e8f24da397e7b12556bd6dce23b5e0f467271
           check_heads() {
+            test "$(git ls-remote origin refs/heads/release/v0.7.13 | cut -f1)" = "$SOURCE_SHA"
             test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$main_before"
             test "$(git ls-remote origin refs/heads/development | cut -f1)" = "$development_before"
-            test "$(git ls-remote origin refs/heads/release/v0.7.13-candidate | cut -f1)" = "$RELEASE_SHA"
+            test "$(git ls-remote origin refs/heads/release/v0.7.13-verified | cut -f1)" = "$RELEASE_SHA"
           }
           test "$(git rev-parse HEAD)" = "$RELEASE_SHA"
           check_heads
