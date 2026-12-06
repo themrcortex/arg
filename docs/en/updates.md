@@ -46,7 +46,7 @@ The web service may restart during the update. The process downloads and verifie
 
 ## Publishing releases
 
-Stable versions on `main` use `vX.Y.Z` tags. Development prereleases use `vX.Y.Z-dev.N`. After the version change and branch commit are pushed, run `scripts/publish-release-tag.sh` to create and push the matching tag. GitHub Actions builds musl binaries for `x86_64` and `aarch64`, checks the reported version and executable architecture, generates SHA-256 files, and publishes a GitHub Release. `main` receives stable tags; development tags are marked prerelease.
+Stable versions on `main` use `vX.Y.Z` tags. Development prereleases use `vX.Y.Z-dev.N`. After the version change and branch commit are pushed, run `scripts/publish-release-tag.sh` to create and push the matching tag. GitHub Actions builds musl binaries for `x86_64` and `aarch64`, checks the reported version and executable architecture, generates SHA-256 files, and publishes a GitHub Release. `main` receives stable tags; development tags are marked prerelease. At a synchronized stable release, `main` and `development` point to the identical stable commit and share its existing release; do not create a second tag.
 
 ## Cancellation and rollback
 

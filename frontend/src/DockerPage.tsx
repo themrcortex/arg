@@ -117,6 +117,11 @@ export function DockerPage({ Heading, notify, optimizationOnly = false }: Docker
       return true
     } catch (cause) {
       const message = cause instanceof Error ? cause.message : 'عملیات Docker ناموفق بود.'
+      if (action.includes('prune') || action === 'apt-cache-clean' || action === 'optimization-full') {
+        invalidateCached('docker')
+        setOutput(message)
+        await loadOptimization()
+      }
       setError(message); notify(message)
       return false
     } finally { setBusy('') }
@@ -139,7 +144,7 @@ export function DockerPage({ Heading, notify, optimizationOnly = false }: Docker
   if (loading) return <><Heading title="مدیریت Docker" description="در حال بررسی سرویس Docker و منابع کانتینری سرور…"/><div className="mb-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">{Array.from({ length: 4 }, (_, index) => <Skeleton key={index} className="h-24 rounded-2xl"/>)}</div><Skeleton className="h-80 rounded-2xl"/></>
 
   if (optimizationOnly) return <>
-    <Heading title="بهینه‌سازی سرور" description="فضای قابل‌بازیابی Docker و فایل‌های میزبان را بررسی و پاک‌سازی‌ها را مدیریت کن." action={<div className="flex flex-wrap gap-2"><Button size="sm" disabled={refreshing || optimizationLoading || !!busy || !optimization} onClick={() => void run('optimization-full', { retention_days: retentionDays }, `پاک‌سازی کامل سرور اجرا شود؟ این کار Cache ساخت Docker و ARG، Imageها و کانتینرهای متوقف، شبکه‌های خالی، Cache بلااستفادهٔ S3، لاگ‌های قدیمی‌تر از ${retentionDays} روز و بسته‌های دانلودشدهٔ APT را پاک می‌کند. Volumeها و دادهٔ کانتینرهای در حال اجرا حفظ می‌شوند. پاک‌کردن Cache ساخت ARG باعث می‌شود Build بعدی از سورس زمان بیشتری ببرد.`)}><Sparkles size={14}/>{busy === 'optimization-full' ? 'در حال بهینه‌سازی…' : 'بهینه‌سازی کامل'}{busy === 'optimization-full' && <LoaderCircle size={14} className="animate-spin"/>}</Button><Button size="sm" variant="outline" disabled={refreshing || optimizationLoading || !!busy} onClick={() => { setRefreshing(true); void Promise.all([load(true), loadOptimization()]).finally(() => setRefreshing(false)) }}><RefreshCw size={14} className={refreshing || optimizationLoading ? 'animate-spin' : ''}/>محاسبهٔ دوباره</Button></div>}/>
+    <Heading title="بهینه‌سازی سرور" description="فضای قابل‌بازیابی Docker و فایل‌های میزبان را بررسی و پاک‌سازی‌ها را مدیریت کن." action={<div className="flex flex-wrap gap-2"><Button size="sm" disabled={refreshing || optimizationLoading || !!busy || !optimization} onClick={() => void run('optimization-full', { retention_days: retentionDays }, `پاک‌سازی کامل سرور اجرا شود؟ این کار Cache ساخت Docker با هدف نگه‌داری ۵۱۲ مگابایت، Cache ساخت ARG، Cache بلااستفادهٔ S3، لاگ‌های قدیمی‌تر از ${retentionDays} روز و بسته‌های دانلودشدهٔ APT را پاک می‌کند. همهٔ Imageها، Containerها، Networkها و Volumeها حفظ می‌شوند. پاک‌کردن Cache ساخت ARG باعث می‌شود Build بعدی از سورس زمان بیشتری ببرد.`)}><Sparkles size={14}/>{busy === 'optimization-full' ? 'در حال بهینه‌سازی…' : 'بهینه‌سازی کامل'}{busy === 'optimization-full' && <LoaderCircle size={14} className="animate-spin"/>}</Button><Button size="sm" variant="outline" disabled={refreshing || optimizationLoading || !!busy} onClick={() => { setRefreshing(true); void Promise.all([load(true), loadOptimization()]).finally(() => setRefreshing(false)) }}><RefreshCw size={14} className={refreshing || optimizationLoading ? 'animate-spin' : ''}/>محاسبهٔ دوباره</Button></div>}/>
     {error && <Alert className="mb-4 border-amber-300/20 bg-amber-300/[.04]"><CircleAlert size={15}/><AlertDescription>{error}</AlertDescription></Alert>}
     <DockerOptimizationPanel optimization={optimization} loading={optimizationLoading} error={optimizationError} retentionDays={retentionDays} setRetentionDays={setRetentionDays} refresh={loadOptimization} run={run} busy={busy} dockerReady={ready}/>
     {output && <Card className="mt-5"><CardHeader className="pb-2"><CardTitle className="text-sm">گزارش آخرین عملیات</CardTitle></CardHeader><CardContent><pre className="max-h-56 overflow-auto whitespace-pre-wrap break-words rounded-xl bg-[#090d12] p-3 text-left font-mono text-xs text-muted-foreground" dir="ltr">{output}</pre></CardContent></Card>}
@@ -211,7 +216,7 @@ type OptimizationPanelProps = {
 function DockerOptimizationPanel({ optimization, loading, error, retentionDays, setRetentionDays, refresh, run, busy, dockerReady }: OptimizationPanelProps) {
   const dockerCanPrune = dockerReady && optimization?.docker.available === true
   const totalEstimate = optimization
-    ? optimization.docker.build_cache_bytes + optimization.docker.images_bytes + optimization.docker.containers_bytes + optimization.arg_cache.reclaimable_bytes + optimization.logs.journal_reclaimable_bytes + optimization.logs.rotated_reclaimable_bytes + optimization.apt_cache_bytes + optimization.arg_build_cache_bytes
+    ? optimization.docker.build_cache_bytes + optimization.arg_cache.reclaimable_bytes + optimization.logs.journal_reclaimable_bytes + optimization.logs.rotated_reclaimable_bytes + optimization.apt_cache_bytes + optimization.arg_build_cache_bytes
     : 0
   const runAction = (action: string, message: string, payload: Record<string, unknown> = {}) => void run(action, payload, message)
   return <section className="space-y-4" aria-label="بهینه‌سازی مصرف فضای سرور">
@@ -221,7 +226,7 @@ function DockerOptimizationPanel({ optimization, loading, error, retentionDays, 
         <Button size="sm" variant="outline" disabled={loading || !!busy} onClick={refresh}><RefreshCw size={14} className={loading ? 'animate-spin' : ''}/>محاسبهٔ دوباره</Button>
       </CardHeader>
       <CardContent className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        <MetricCard label="برآورد کل قابل آزادسازی" value={optimization ? formatBytes(totalEstimate) : '—'} detail={optimization ? `زمان محاسبه: ${new Date(optimization.measured_at * 1000).toLocaleString('fa-IR')}` : 'در انتظار اندازه‌گیری'} icon={<HardDrive size={18}/>} tone="teal" direction="rtl"/>
+        <MetricCard label="حد بالای برآورد پاک‌سازی کامل" value={optimization ? formatBytes(totalEstimate) : '—'} detail={optimization ? `زمان محاسبه: ${new Date(optimization.measured_at * 1000).toLocaleString('fa-IR')}` : 'در انتظار اندازه‌گیری'} icon={<HardDrive size={18}/>} tone="teal" direction="rtl"/>
         <MetricCard label="Docker build cache" value={optimization ? formatBytes(optimization.docker.build_cache_bytes) : '—'} detail="فقط لایه‌های Build بلااستفاده" icon={<Box size={18}/>} tone="blue" direction="rtl"/>
         <MetricCard label="Cache ساخت ARG" value={optimization ? formatBytes(optimization.arg_build_cache_bytes) : '—'} detail="خروجی Cargo در /opt/arg/source/target" icon={<FileCode2 size={18}/>} tone="copper" direction="rtl"/>
         <MetricCard label="Cache غیرفعال ARG" value={optimization ? formatBytes(optimization.arg_cache.reclaimable_bytes) : '—'} detail={`Cacheهای mount غیرفعال · ${optimization?.arg_cache.protected_mounts || 0} mount فعال محافظت می‌شود`} icon={<Database size={18}/>} tone="copper" direction="rtl"/>
