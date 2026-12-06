@@ -1,0 +1,220 @@
+name: Promote ARG v0.7.13
+on:
+  push:
+    branches: ["release/v0.7.13"]
+permissions:
+  contents: read
+concurrency:
+  group: arg-stable-v0.7.13
+  cancel-in-progress: false
+jobs:
+  frontend:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Build canonical embedded frontend
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run check
+          npm run test:offline
+          npm run build
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: canonical-frontend
+          path: frontend/dist/
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 1
+  stage:
+    needs: frontend
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    outputs:
+      sha: ${{ steps.stage.outputs.sha }}
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Remove obsolete embedded frontend
+        run: rm -rf frontend/dist
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: canonical-frontend
+          path: frontend/dist
+      - name: Commit canonical frontend to release branch
+        id: stage
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_SHA: ${{ github.sha }}
+        run: |
+          set -Eeuo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          test "$(git ls-remote origin refs/heads/release/v0.7.13 | cut -f1)" = "$SOURCE_SHA"
+          test -s frontend/dist/index.html
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A -- frontend/dist
+          git rm --cached -- .github/workflows/release-promotion-v0.7.13.yml
+          tree="$(git write-tree)"
+          candidate="$(git commit-tree "$tree" -p f631915763008183098dee297eee85e0eaae3f0b -m 'release: ARG v0.7.13 with verified embedded frontend')"
+          test -z "$(git ls-remote origin refs/heads/release/v0.7.13-candidate)"
+          gh auth setup-git
+          git push origin "$candidate:refs/heads/release/v0.7.13-candidate"
+          echo "sha=$candidate" >> "$GITHUB_OUTPUT"
+  checks:
+    needs: stage
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955
+        with:
+          ref: ${{ needs.stage.outputs.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+      - name: Verify version metadata and reproducible embedded frontend
+        run: |
+          set -Eeuo pipefail
+          node - <<'JS'
+          const fs = require('node:fs')
+          const v = '0.7.13'
+          const lock = JSON.parse(fs.readFileSync('frontend/package-lock.json'))
+          if (JSON.parse(fs.readFileSync('frontend/package.json')).version !== v ||
+              lock.version !== v || lock.packages[''].version !== v ||
+              !fs.readFileSync('Cargo.toml','utf8').includes('version = "'+v+'"') ||
+              !fs.readFileSync('Cargo.lock','utf8').includes('name = "arg"\nversion = "'+v+'"') ||
+              !fs.readFileSync('docs-site/src/version.ts','utf8').includes("'"+v+"'")) throw Error('Version mismatch')
+          JS
+          cd frontend
+          npm ci
+          npm run check
+          npm run test:offline
+          npm run build
+          bash ../scripts/verify-embedded-frontend.sh
+      - name: Documentation and helper tests
+        run: |
+          set -Eeuo pipefail
+          (cd docs-site && npm ci && npm run check && npm run build)
+          bash scripts/tests/test-docs-content.sh
+          bash -n install.sh scripts/update-helper.sh scripts/ufw-helper.sh scripts/bump-version.sh scripts/publish-release-tag.sh scripts/tests/test-release-artifact.sh
+          for test in update-helper update-selection release-artifact ufw-helper public-ip-detection workflow-security secret-scan; do
+            bash "scripts/tests/test-$test.sh"
+          done
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+      - name: Rust test and check
+        run: |
+          cargo test --locked
+          cargo check --locked
+  build:
+    needs: stage
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-musl
+            runner: ubuntu-24.04
+          - target: aarch64-unknown-linux-musl
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955
+        with:
+          ref: ${{ needs.stage.outputs.sha }}
+          persist-credentials: false
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends musl-tools
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+        with:
+          targets: ${{ matrix.target }}
+      - name: Build and verify target executable
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -Eeuo pipefail
+          target_key="$(printf '%s' "$TARGET" | tr '-' '_')"
+          export "CC_$target_key=musl-gcc"
+          export "CARGO_TARGET_$(printf '%s' "$target_key" | tr '[:lower:]' '[:upper:]')_LINKER=musl-gcc"
+          cargo build --locked --release --target "$TARGET" --bin arg
+          mkdir -p dist
+          asset="arg-v0.7.13-$TARGET"
+          install -m 0755 "target/$TARGET/release/arg" "dist/$asset"
+          test "$(dist/"$asset" --version)" = "arg 0.7.13"
+          readelf -h "dist/$asset" | grep -F "$(if [[ "$TARGET" == x86_64-* ]]; then printf X86-64; else printf AArch64; fi)" >/dev/null
+          (cd dist && sha256sum "$asset" > "$asset.sha256" && sha256sum -c "$asset.sha256")
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: binary-${{ matrix.target }}
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 1
+  publish:
+    needs: [stage, checks, build]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955
+        with:
+          ref: ${{ needs.stage.outputs.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          pattern: binary-*
+          path: dist
+          merge-multiple: true
+      - name: Publish verified stable release and synchronize branches
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_SHA: ${{ needs.stage.outputs.sha }}
+        run: |
+          set -Eeuo pipefail
+          tag=v0.7.13
+          main_before=00a79ed2ad52e9ec87e6863df861a09c7abc1576
+          development_before=897e8f24da397e7b12556bd6dce23b5e0f467271
+          check_heads() {
+            test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$main_before"
+            test "$(git ls-remote origin refs/heads/development | cut -f1)" = "$development_before"
+            test "$(git ls-remote origin refs/heads/release/v0.7.13-candidate | cut -f1)" = "$RELEASE_SHA"
+          }
+          test "$(git rev-parse HEAD)" = "$RELEASE_SHA"
+          check_heads
+          git merge-base --is-ancestor "$main_before" "$RELEASE_SHA"
+          git merge-base --is-ancestor "$development_before" "$RELEASE_SHA"
+          test -z "$(git ls-remote origin "refs/tags/$tag")"
+          for target in x86_64-unknown-linux-musl aarch64-unknown-linux-musl; do
+            test -s "dist/arg-$tag-$target"
+            test -s "dist/arg-$tag-$target.sha256"
+          done
+          test "$(find dist -maxdepth 1 -type f | wc -l)" = 4
+          (cd dist && sha256sum -c *.sha256)
+          awk '/^## v0.7.13 — / { found=1; next } found && /^## / { exit } found {print}' CHANGELOG.md > /tmp/arg-release-notes.md
+          test -s /tmp/arg-release-notes.md
+          gh auth setup-git
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "$tag" "$RELEASE_SHA" -m "ARG $tag"
+          git push origin "refs/tags/$tag"
+          gh release create "$tag" dist/arg-* --draft --verify-tag --title "ARG $tag" --notes-file /tmp/arg-release-notes.md
+          verify_dir="$(mktemp -d)"
+          gh release download "$tag" --pattern 'arg-*' --dir "$verify_dir"
+          test "$(find "$verify_dir" -maxdepth 1 -type f | wc -l)" = 4
+          (cd "$verify_dir" && sha256sum -c *.sha256)
+          for asset in dist/arg-*; do cmp -s "$asset" "$verify_dir/$(basename "$asset")"; done
+          check_heads
+          git push --atomic origin "$RELEASE_SHA:refs/heads/main" "$RELEASE_SHA:refs/heads/development"
+          test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$RELEASE_SHA"
+          test "$(git ls-remote origin refs/heads/development | cut -f1)" = "$RELEASE_SHA"
+          test "$(git ls-remote origin "refs/tags/$tag^{}" | cut -f1)" = "$RELEASE_SHA"
+          gh release edit "$tag" --draft=false --latest
+          gh release view "$tag" --json isDraft,isPrerelease,tagName,assets,url | jq -e '.isDraft == false and .isPrerelease == false and .tagName == "v0.7.13" and (.assets | length == 4)'
