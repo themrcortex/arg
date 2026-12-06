@@ -137,6 +137,16 @@ jobs:
           cargo check --locked
           cargo install cargo-audit --locked
           cargo audit
+      - name: Test synchronized stable branch version policy in isolated checkout
+        run: |
+          set -Eeuo pipefail
+          candidate="$(git rev-parse HEAD)"
+          git update-ref refs/remotes/origin/main "$candidate"
+          git update-ref refs/remotes/origin/development "$candidate"
+          git switch -C main "$candidate"
+          bash scripts/check-versioning.sh
+          git switch -C development "$candidate"
+          bash scripts/check-versioning.sh
   build:
     needs: stage
     strategy:
