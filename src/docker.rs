@@ -1023,32 +1023,16 @@ fn prune_arg_build_cache(request: &Value) -> Value {
     if request["confirmed"].as_bool() != Some(true) {
         return json!({"ok":false,"error":"Confirmation required"});
     }
-    if std::path::Path::new("/run/arg-update-in-progress").exists() {
-        return json!({"ok":false,"error":"به‌روزرسانی ARG در حال اجراست؛ Cache ساخت پاک نشد."});
-    }
-    let source = std::path::Path::new("/opt/arg/source");
-    let target = source.join("target");
-    match std::fs::symlink_metadata(source) {
-        Ok(metadata) if metadata.file_type().is_dir() => {}
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return json!({"ok":true,"stdout":"سورس build محلی ARG نصب نیست؛ Cache ساختی برای پاک‌سازی وجود نداشت."});
+    let before = arg_build_cache_size();
+    let mut command = std::process::Command::new("/usr/local/lib/arg/update-helper");
+    command.arg("cleanup-build-cache");
+    match command_result(&mut command) {
+        Ok((true, output)) => {
+            let removed = before.saturating_sub(arg_build_cache_size());
+            json!({"ok":true,"stdout":format!("{output}\nحجم تقریبی حذف‌شده: {}", format_bytes(removed))})
         }
-        _ => return json!({"ok":false,"error":"مسیر سورس ARG پوشهٔ واقعی نیست؛ Cache پاک نشد."}),
-    }
-    let metadata = match std::fs::symlink_metadata(&target) {
-        Ok(metadata) => metadata,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return json!({"ok":true,"stdout":"Cache ساخت ARG وجود نداشت؛ تغییری لازم نبود."});
-        }
-        Err(error) => return json!({"ok":false,"error":format!("اندازه‌گیری Cache ساخت ARG ناموفق بود: {error}")}),
-    };
-    if !metadata.file_type().is_dir() {
-        return json!({"ok":false,"error":"مسیر Cache ساخت ARG پوشهٔ واقعی نیست؛ برای ایمنی پاک نشد."});
-    }
-    let bytes = directory_size(&target);
-    match std::fs::remove_dir_all(&target) {
-        Ok(()) => json!({"ok":true,"stdout":format!("Cache ساخت Rust/Cargo پاک شد.\nحجم تقریبی آزادشده: {}", format_bytes(bytes))}),
-        Err(error) => json!({"ok":false,"error":format!("پاک‌کردن Cache ساخت ARG ناموفق بود: {error}")}),
+        Ok((false, output)) => json!({"ok":false,"error":output}),
+        Err(error) => json!({"ok":false,"error":format!("اجرای پاک‌سازی Cache ساخت ARG ناموفق بود: {error}")}),
     }
 }
 
@@ -1076,9 +1060,8 @@ fn execute_full_optimization(request: &Value) -> Value {
     let mut report = Vec::new();
     let mut failures = Vec::new();
 
-    let mut docker = std::process::Command::new("docker");
-    docker.args(["system", "prune", "-af"]);
-    record_cleanup_result("Docker (build cache، imageهای بلااستفاده، کانتینرهای متوقف و شبکه‌های خالی؛ بدون Volume)", command_result(&mut docker), &mut report, &mut failures);
+    let before = root_available_bytes();
+    record_cleanup_result("Docker Build Cache (هدف نگه‌داری 512 MB؛ بدون حذف Image، Container، Network یا Volume)", prune_docker_build_cache_bounded(), &mut report, &mut failures);
 
     let mut arg_cache_request = confirmed.clone();
     arg_cache_request["protected_cache_mount_ids"] = request["protected_cache_mount_ids"].clone();
@@ -1089,8 +1072,53 @@ fn execute_full_optimization(request: &Value) -> Value {
     record_cleanup_value("Cache بسته‌های APT", clean_apt_cache(&confirmed), &mut report, &mut failures);
     record_cleanup_value("Cache ساخت ARG Rust/Cargo", prune_arg_build_cache(&confirmed), &mut report, &mut failures);
 
-    let summary = format!("بهینه‌سازی کامل انجام شد.\n{}\n{}", report.join("\n"), if failures.is_empty() { "همهٔ مراحل موفق بودند.".to_owned() } else { format!("مراحل ناموفق: {}", failures.join("، ")) });
-    json!({"ok":true,"stdout":summary})
+    if let (Some(before), Some(after)) = (before, root_available_bytes()) {
+        report.push(if after >= before {
+            format!("فضای خالص آزادشده در /: {}", format_bytes(after - before))
+        } else {
+            format!("فضای آزاد / در طول عملیات کاهش یافت: {}", format_bytes(before - after))
+        });
+    }
+    let summary = format!("گزارش بهینه‌سازی سرور:\n{}\n{}", report.join("\n"), if failures.is_empty() { "همهٔ مراحل موفق بودند.".to_owned() } else { format!("مراحل ناموفق: {}", failures.join("، ")) });
+    if failures.is_empty() {
+        json!({"ok":true,"stdout":summary})
+    } else {
+        json!({"ok":false,"error":summary,"stdout":summary})
+    }
+}
+
+fn docker_cache_retention_flag(help: &str) -> Option<&'static str> {
+    if help.contains("--reserved-space") {
+        Some("--reserved-space")
+    } else if help.contains("--keep-storage") {
+        Some("--keep-storage")
+    } else {
+        None
+    }
+}
+
+fn prune_docker_build_cache_bounded() -> Result<(bool, String), String> {
+    let mut help = std::process::Command::new("docker");
+    help.args(["builder", "prune", "--help"]);
+    let (success, output) = command_result(&mut help)?;
+    if !success {
+        return Err(output);
+    }
+    let flag = docker_cache_retention_flag(&output)
+        .ok_or_else(|| "Docker builder does not advertise a supported cache retention flag; cache was preserved.".to_owned())?;
+    let mut command = std::process::Command::new("docker");
+    command.args(["builder", "prune", "--all", "--force", flag, "512MB"]);
+    command_result(&mut command)
+}
+
+fn root_available_bytes() -> Option<u64> {
+    let mut command = std::process::Command::new("df");
+    command.env("LC_ALL", "C").args(["-B1", "--output=avail", "/"]);
+    let (success, output) = command_result(&mut command).ok()?;
+    if !success {
+        return None;
+    }
+    output.lines().last()?.trim().parse().ok()
 }
 
 fn record_cleanup_result(label: &str, result: Result<(bool, String), String>, report: &mut Vec<String>, failures: &mut Vec<String>) {
@@ -1310,12 +1338,16 @@ fn prune_server_logs(request: &Value) -> Value {
             return json!({"ok":false,"error":format!("پاک‌سازی فایل‌های قدیمی لاگ ناموفق بود: {error}")})
         }
     };
-    let journal_text = match journal_output {
-        Ok((true, output)) => output,
-        Ok((false, output)) => format!("journalctl: {output}"),
-        Err(error) => format!("journalctl: {error}"),
+    let (success, journal_text) = match journal_output {
+        Ok((success, output)) => (success, output),
+        Err(error) => (false, error),
     };
-    json!({"ok":true,"stdout":format!("{journal_text}\nدورهٔ نگه‌داری: {days} روز\nحجم فایل‌های چرخشی حذف‌شده: {}\nJournalهای فعال نگه داشته شدند.", format_bytes(rotated))})
+    let summary = format!("{journal_text}\nدورهٔ نگه‌داری: {days} روز\nحجم فایل‌های چرخشی حذف‌شده: {}\nJournalهای فعال نگه داشته شدند.", format_bytes(rotated));
+    if success {
+        json!({"ok":true,"stdout":summary})
+    } else {
+        json!({"ok":false,"error":summary})
+    }
 }
 
 fn directory_size(path: &std::path::Path) -> u64 {
@@ -1426,7 +1458,14 @@ pub(super) fn purge_application_containers(app_id: &str) -> Result<Vec<String>, 
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_human_bytes, rotation_log_name};
+    use super::{docker_cache_retention_flag, parse_human_bytes, rotation_log_name};
+
+    #[test]
+    fn docker_cache_retention_supports_current_and_legacy_cli() {
+        assert_eq!(docker_cache_retention_flag("--reserved-space --keep-storage"), Some("--reserved-space"));
+        assert_eq!(docker_cache_retention_flag("--keep-storage bytes"), Some("--keep-storage"));
+        assert_eq!(docker_cache_retention_flag("--all --force"), None);
+    }
 
     #[test]
     fn docker_human_sizes_are_parsed_in_decimal_and_binary_units() {

@@ -212,3 +212,76 @@ test ! -e "$ARG_UPDATE_STATUS_FILE"
 test ! -d "$ARG_UPDATE_LOCK_DIR"
 grep -q '"state":"cancelled"' "$ARG_UPDATE_STATE_FILE"
 printf 'update-helper stale-lock, cancellation, and binary/database rollback tests passed\n'
+
+
+# Build-cache cleanup shares the updater lock and rejects active updates,
+# independent builds, symlinks and nested mounts. Stale markers do not block it.
+export ARG_SOURCE_DIR="$tmp/source"
+mkdir -p "$ARG_SOURCE_DIR/target/release"
+printf 'source' > "$ARG_SOURCE_DIR/Cargo.toml"
+printf 'cache' > "$ARG_SOURCE_DIR/target/release/artifact"
+cat > "$tmp/bin/pgrep" <<'MOCK'
+#!/usr/bin/env bash
+[[ "${ARG_TEST_BUILD_ACTIVE:-0}" == 1 ]]
+MOCK
+cat > "$tmp/bin/findmnt" <<'MOCK'
+#!/usr/bin/env bash
+printf '/\n'
+if [[ -n "${ARG_TEST_TARGET_MOUNT:-}" ]]; then printf '%s\n' "$ARG_TEST_TARGET_MOUNT"; fi
+MOCK
+chmod +x "$tmp/bin/pgrep" "$tmp/bin/findmnt"
+printf '%s 99999999 1\n' "$(date +%s)" > "$ARG_UPDATE_STATUS_FILE"
+"$helper" cleanup-build-cache >/dev/null
+test ! -e "$ARG_SOURCE_DIR/target"
+test -f "$ARG_SOURCE_DIR/Cargo.toml"
+test -f "$ARG_UPDATE_BINARY"
+"$helper" cleanup-build-cache >/dev/null
+
+mkdir -p "$ARG_SOURCE_DIR/target"
+printf 'cache' > "$ARG_SOURCE_DIR/target/artifact"
+mkdir "$ARG_UPDATE_LOCK_DIR"
+printf '%s %s %s\n' "$(date +%s)" "$$" "$(awk '{print $22}' "/proc/$$/stat")" > "$ARG_UPDATE_STATUS_FILE"
+if "$helper" cleanup-build-cache >/dev/null 2>&1; then
+  echo "cache cleanup accepted an active updater" >&2; exit 1
+fi
+test -f "$ARG_SOURCE_DIR/target/artifact"
+rm -f "$ARG_UPDATE_STATUS_FILE"
+rmdir "$ARG_UPDATE_LOCK_DIR"
+
+# A dead reservation is recovered with the shared mutex held.
+mkdir "$ARG_UPDATE_LOCK_DIR"
+printf '%s 99999999 1\n' "$(date +%s)" > "$ARG_UPDATE_STATUS_FILE"
+"$helper" cleanup-build-cache >/dev/null
+test ! -e "$ARG_SOURCE_DIR/target"
+test ! -e "$ARG_UPDATE_LOCK_DIR"
+
+mkdir -p "$ARG_SOURCE_DIR/target"
+printf 'cache' > "$ARG_SOURCE_DIR/target/artifact"
+export ARG_TEST_BUILD_ACTIVE=1
+if "$helper" cleanup-build-cache >/dev/null 2>&1; then
+  echo "cache cleanup accepted an independent build" >&2; exit 1
+fi
+unset ARG_TEST_BUILD_ACTIVE
+export ARG_TEST_TARGET_MOUNT="$ARG_SOURCE_DIR/target/mounted"
+if "$helper" cleanup-build-cache >/dev/null 2>&1; then
+  echo "cache cleanup accepted a nested mount" >&2; exit 1
+fi
+unset ARG_TEST_TARGET_MOUNT
+test -f "$ARG_SOURCE_DIR/target/artifact"
+
+exec 8>"$ARG_UPDATE_LOCK_DIR.mutex"
+flock -x 8
+if "$helper" cleanup-build-cache >/dev/null 2>&1; then
+  echo "cache cleanup bypassed the updater mutex" >&2; exit 1
+fi
+flock -u 8
+exec 8>&-
+test -f "$ARG_SOURCE_DIR/target/artifact"
+
+mv "$ARG_SOURCE_DIR/target" "$tmp/protected"
+ln -s "$tmp/protected" "$ARG_SOURCE_DIR/target"
+if "$helper" cleanup-build-cache >/dev/null 2>&1; then
+  echo "cache cleanup followed a symlink" >&2; exit 1
+fi
+test -f "$tmp/protected/artifact"
+printf 'build-cache safety tests passed\n'

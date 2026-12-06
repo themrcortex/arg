@@ -351,7 +351,74 @@ write_update_state() {
   mv -f "$tmp" "$update_state_file"
 }
 
+# Serialize cache removal with the same cross-process lock used by both the
+# CLI and web updater. A stale marker is not evidence of a live build.
+cleanup_build_cache() {
+  local mutex_fd target resolved mount mounts status tool
+  exec {mutex_fd}>"$update_mutex_file"
+  chmod 0600 "$update_mutex_file"
+  flock -n -x "$mutex_fd" || { echo "ARG update or cache cleanup is busy; retry later." >&2; return 5; }
+  if update_job_active; then
+    echo "ARG update or rollback is active; build cache was preserved." >&2
+    return 5
+  fi
+  clear_stale_update_lock_locked
+  if [[ -e "$update_lock_dir" || -L "$update_lock_dir" ]]; then
+    echo "ARG update reservation could not be safely cleared." >&2
+    return 5
+  fi
+  # Independent source builds are not registered with ARG. Fail closed if
+  # one is visible rather than deleting its output.
+  for tool in cargo rustc; do
+    status=0
+    pgrep -x "$tool" >/dev/null 2>&1 || status=$?
+    if (( status != 1 )); then
+      echo "A build may be active ($tool); build cache was preserved." >&2
+      return 5
+    fi
+  done
+  target="$source_dir/target"
+  if [[ ! -e "$source_dir" && ! -L "$source_dir" ]]; then
+    echo "ARG source checkout is not installed; no build cache to remove."
+    return 0
+  fi
+  resolved="$(realpath -e -- "$source_dir")" || return 1
+  [[ -d "$source_dir" && ! -L "$source_dir" && "$resolved" == "$source_dir" ]] || {
+    echo "Unsafe ARG source path; build cache was preserved." >&2
+    return 1
+  }
+  if [[ ! -e "$target" && ! -L "$target" ]]; then
+    echo "ARG build cache is already empty."
+    return 0
+  fi
+  resolved="$(realpath -e -- "$target")" || return 1
+  [[ -d "$target" && ! -L "$target" && "$resolved" == "$target" ]] || {
+    echo "Unsafe ARG target path; build cache was preserved." >&2
+    return 1
+  }
+  mounts="$(findmnt -rn -o TARGET)" || {
+    echo "Could not verify mount boundaries; build cache was preserved." >&2
+    return 1
+  }
+  while IFS= read -r mount; do
+    case "$mount" in
+      "$target"|"$target/"*)
+        echo "Mounted filesystem inside ARG target; build cache was preserved." >&2
+        return 1 ;;
+    esac
+  done <<< "$mounts"
+  rm -rf --one-file-system -- "$target"
+  if [[ -e "$target" || -L "$target" ]]; then
+    echo "ARG build cache was not completely removed." >&2
+    return 1
+  fi
+  echo "ARG build cache removed. Installed executable, source and database were preserved."
+}
+
 case "${1:-}" in
+  cleanup-build-cache)
+    cleanup_build_cache
+    ;;
   logs)
     unit="$(cat "$update_last_unit_file" 2>/dev/null || true)"
     [[ "$unit" =~ ^arg-web-update-[0-9]+$ ]] || exit 0
