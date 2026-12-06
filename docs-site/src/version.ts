@@ -1,1 +1,1 @@
-export const ARG_VERSION = '0.7.13-dev.2'
+export const ARG_VERSION = '0.7.13'

@@ -228,6 +228,8 @@ pub(super) async fn docker_operation(
         privileged_request_async(helper_request).await?
     };
     if result["ok"] != true {
+        let db = state.lock().unwrap();
+        audit(&db, &actor, "docker.operation.failed", &input.action);
         return Err(error(
             StatusCode::BAD_GATEWAY,
             result["error"]
@@ -1004,6 +1006,7 @@ fn prune_arg_cache(request: &Value) -> Value {
     let paths = arg_cache_paths(&protected);
     let mut removed_bytes = 0u64;
     let mut removed_directories = 0usize;
+    let mut failures = Vec::new();
     for path in paths {
         let Ok(metadata) = std::fs::symlink_metadata(&path) else {
             continue;
@@ -1011,12 +1014,21 @@ fn prune_arg_cache(request: &Value) -> Value {
         if !metadata.file_type().is_dir() {
             continue;
         }
-        removed_bytes = removed_bytes.saturating_add(directory_size(&path));
-        if std::fs::remove_dir_all(&path).is_ok() {
-            removed_directories += 1;
+        let bytes = directory_size(&path);
+        match std::fs::remove_dir_all(&path) {
+            Ok(()) => {
+                removed_directories += 1;
+                removed_bytes = removed_bytes.saturating_add(bytes);
+            }
+            Err(error) => failures.push(format!("{}: {error}", path.display())),
         }
     }
-    json!({"ok":true,"stdout":format!("پاک‌سازی Cacheهای S3 بلااستفادهٔ ARG انجام شد.\nپوشه‌های حذف‌شده: {removed_directories}\nحجم تقریبی آزادشده: {}", format_bytes(removed_bytes))})
+    let summary = format!("گزارش پاک‌سازی Cacheهای S3 بلااستفادهٔ ARG.\nپوشه‌های حذف‌شده: {removed_directories}\nحجم تقریبی آزادشده: {}", format_bytes(removed_bytes));
+    if failures.is_empty() {
+        json!({"ok":true,"stdout":summary})
+    } else {
+        json!({"ok":false,"error":format!("{summary}\n{}", failures.join("\n"))})
+    }
 }
 
 fn prune_arg_build_cache(request: &Value) -> Value {
@@ -1303,8 +1315,10 @@ fn prune_rotated_logs(
             let metadata = entry.metadata().map_err(|error| error.to_string())?;
             if metadata.modified().is_ok_and(|modified| modified < cutoff) {
                 let size = metadata.len();
-                if std::fs::remove_file(entry.path()).is_ok() {
-                    removed = removed.saturating_add(size);
+                match std::fs::remove_file(entry.path()) {
+                    Ok(()) => removed = removed.saturating_add(size),
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(error) => return Err(format!("{}: {error}", entry.path().display())),
                 }
             }
         }
